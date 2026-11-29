@@ -20,8 +20,8 @@ def list_printing_template_options(
     db: Session = Depends(get_db),
     user: AdminUser = Depends(get_current_user),
 ):
-    if not has_permission(user, "printing.create") or not has_permission(user, "printing.credentials"):
-        raise HTTPException(status_code=403, detail="تتطلب خيارات قوالب الطباعة صلاحية الطباعة وبيانات الدخول")
+    if not has_permission(user, "printing.create"):
+        raise HTTPException(status_code=403, detail="تتطلب خيارات قوالب الطباعة صلاحية تنفيذ الطباعة")
     return db.query(CardTemplate).order_by(CardTemplate.is_default.desc(), CardTemplate.id.asc()).all()
 
 

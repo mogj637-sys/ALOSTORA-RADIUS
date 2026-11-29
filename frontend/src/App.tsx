@@ -719,7 +719,11 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   const [selectedPrintCardIds, setSelectedPrintCardIds] = useState<string[]>([]);
   const [printPreviewCards, setPrintPreviewCards] = useState<PrintJobResult["items"]>([]);
   const [printTemplate, setPrintTemplate] = useState("classic-green");
-  const [printOptions, setPrintOptions] = useState<PrintOptions>({ show_username: true, show_password: true, show_serial_number: true, show_plan: true, show_price: true, show_limits: true, sequential: false });
+  const [printOptions, setPrintOptions] = useState<PrintOptions>({ show_username: true, show_password: can("printing.credentials"), show_serial_number: true, show_plan: true, show_price: true, show_limits: true, sequential: false });
+  const effectivePrintOptions: PrintOptions = {
+    ...printOptions,
+    show_password: can("printing.credentials") && printOptions.show_password,
+  };
   const [printMode, setPrintMode] = useState<"default" | "sequential" | "file" | "single">("default");
   const [printImportSummary, setPrintImportSummary] = useState("");
   const [cardMode, setCardMode] = useState<"batch" | "single">("batch");
@@ -1884,7 +1888,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   }
 
   async function reprintJob(job: PrintJobHistory) {
-    if (!can("printing.reprint") || !can("printing.credentials")) { setError("تتطلب إعادة الطباعة صلاحية إعادة الطباعة وعرض بيانات الدخول."); return; }
+    if (!can("printing.reprint")) { setError("ليست لديك صلاحية إعادة الطباعة."); return; }
     if (!selectedPosId) return;
     setBusy(true); setError(""); setNotice("");
     try {
@@ -1896,7 +1900,10 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
           card_ids: job.cards.map((card) => card.card_id),
           template_code: job.template_code ?? "classic-green",
           is_reprint: true,
-          print_options: job.print_options,
+          print_options: {
+            ...job.print_options,
+            show_password: can("printing.credentials") && Boolean(job.print_options.show_password),
+          },
         }),
       });
       setPrintTemplate(job.template_code ?? "classic-green");
@@ -1910,7 +1917,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   }
 
   async function printSelectedCards() {
-    if (!can("printing.create") || !can("printing.credentials")) { setError("تتطلب الطباعة صلاحية تنفيذ الطباعة وعرض بيانات دخول الكروت."); return; }
+    if (!can("printing.create")) { setError("ليست لديك صلاحية تنفيذ الطباعة."); return; }
     if (!selectedPosId || selectedPrintCardIds.length === 0) {
       setError("اختر نقطة البيع وكرتاً واحداً على الأقل.");
       return;
@@ -1925,7 +1932,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
           card_ids: selectedPrintCardIds,
           template_code: printTemplate,
           is_reprint: false,
-          print_options: printOptions,
+          print_options: effectivePrintOptions,
         }),
       });
       setSelectedPrintCardIds([]);
@@ -1987,8 +1994,8 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   }
 
   async function submitStandalonePrint() {
-    if (!can("printing.create") || !can("printing.credentials")) {
-      setError("تتطلب الطباعة صلاحية التنفيذ وعرض بيانات دخول الكروت.");
+    if (!can("printing.create")) {
+      setError("ليست لديك صلاحية تنفيذ الطباعة.");
       return;
     }
     if (!selectedPosId || selectedPrintCardIds.length === 0) {
@@ -2005,7 +2012,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
           card_ids: selectedPrintCardIds,
           template_code: printTemplate || null,
           is_reprint: false,
-          print_options: printOptions,
+          print_options: effectivePrintOptions,
         }),
       });
       setSelectedPrintCardIds([]);
@@ -2058,7 +2065,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         loadFinanceOperationPointOptions().catch((err) => setError(err instanceof Error ? err.message : "تعذر تحميل نقاط البيع المتاحة لمراجعة الحركات"));
       }
     }
-    if (page === "printing-create" && can("printing.create") && can("printing.credentials")) {
+    if (page === "printing-create" && can("printing.create")) {
       loadPrintingCreationOptions().catch((err) => setError(err instanceof Error ? err.message : "تعذر تحميل خيارات الطباعة المحدودة"));
     }
     if ((page === "pos" || page === "templates") && can("templates.view")) {
@@ -2954,7 +2961,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         )}
 
         {generatedCards.length > 0 && <section className="generated-panel card-generated-panel">
-          <div className="section-heading compact-heading"><div><span className="eyebrow">تم إنشاء الكروت</span><h2>بيانات الدفعة الجديدة {generatedBatchNumber ? `— ${generatedBatchNumber}` : ""}</h2><p>{can("cards.credentials") ? "احفظ بيانات الدخول الآن؛ كلمات المرور لن تظهر مرة أخرى بعد مغادرة هذه الصفحة." : "تم إنشاء الكروت دون إظهار كلمات المرور؛ يتطلب عرضها صلاحية مستقلة."}</p></div><div className="form-actions">{can("printing.create") && can("printing.credentials") && can("cards.view") && can("pos.view") && can("templates.view") && <button type="button" disabled={!selectedPrintCardIds.length || !selectedPosId} onClick={() => setPage("pos")}>متابعة الطباعة لنقطة البيع</button>}{can("cards.credentials") && <button type="button" className="secondary-button" onClick={() => window.print()}>طباعة بيانات الدخول</button>}</div></div>
+          <div className="section-heading compact-heading"><div><span className="eyebrow">تم إنشاء الكروت</span><h2>بيانات الدفعة الجديدة {generatedBatchNumber ? `— ${generatedBatchNumber}` : ""}</h2><p>{can("cards.credentials") ? "احفظ بيانات الدخول الآن؛ كلمات المرور لن تظهر مرة أخرى بعد مغادرة هذه الصفحة." : "تم إنشاء الكروت دون إظهار كلمات المرور؛ يتطلب عرضها صلاحية مستقلة."}</p></div><div className="form-actions">{can("printing.create") && can("cards.view") && can("pos.view") && can("templates.view") && <button type="button" disabled={!selectedPrintCardIds.length || !selectedPosId} onClick={() => setPage("pos")}>متابعة الطباعة لنقطة البيع</button>}{can("cards.credentials") && <button type="button" className="secondary-button" onClick={() => window.print()}>طباعة بيانات الدخول</button>}</div></div>
           <div className="table-wrap"><table><thead><tr><th>التسلسل</th><th>اسم المستخدم</th><th>كلمة المرور</th></tr></thead><tbody>{generatedCards.map((card) => <tr key={card.serial_number}><td>{card.serial_number}</td><td>{card.username}</td><td>{card.password === null ? "محجوب بالصلاحيات" : card.password || "بدون كلمة مرور"}</td></tr>)}</tbody></table></div>
         </section>}
       </section>
@@ -3065,7 +3072,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
       </div>}
       {user.card_visibility !== "search_any" && cardManagementTab === "batches" ? renderBatches() : user.card_visibility !== "search_any" && cardManagementTab === "sessions" ? renderRadiusSessions() : <>
       <p className="card-source-note">هذه القائمة تعرض الكروت المسجلة في قاعدة بيانات RADIUS. جلب كروت MikroTik مباشرة سيُضاف عند تنفيذ ربط مزامنة الراوتر. تُحدَّث أرصدة الوقت والرفع والتنزيل عند وصول رسائل محاسبة RADIUS (Start / Interim / Stop)، لذلك قد تتأخر عن الاستهلاك اللحظي بين الرسائل. وقت آخر تحديث للجلسة هو آخر تحديث مسجل في RADIUS؛ وقد يتغير عند إغلاق جلسة قديمة آلياً، ولا يمثل مؤشراً لحظياً.</p>
-      {(can("printing.create") && can("printing.credentials") && can("pos.view")) && user.card_visibility !== "search_any" && <div className="card-selection-toolbar">
+      {(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <div className="card-selection-toolbar">
         <label><input type="checkbox" disabled={selectableCards.length === 0} checked={selectableCards.length > 0 && selectableCards.every((card) => selectedCardIds.includes(card.id))} onChange={(e) => setSelectedCardIds(e.target.checked ? selectableCards.map((card) => card.id) : [])} /> تحديد الكروت المؤهلة في الصفحة الحالية</label>
         <span aria-live="polite">تم تحديد {selectedCardIds.length} من {selectableCards.length} كرت مؤهل للطباعة في الصفحة الحالية</span>
         <button type="button" disabled={!selectedCardIds.length || busy} onClick={prepareSelectedCardsForPrinting}>تجهيز المحدد للطباعة</button>
@@ -3085,10 +3092,10 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
       <div className="card-results-strip">
         <div><strong>{cards.length.toLocaleString("ar")}</strong><span>نتيجة معروضة في هذه الصفحة</span></div>
         {user.card_visibility !== "search_any" && <div><strong>{(Math.floor(cardOffset / 200) + 1).toLocaleString("ar")}</strong><span>رقم الصفحة</span></div>}
-        {(can("printing.create") && can("printing.credentials") && can("pos.view")) && user.card_visibility !== "search_any" && <div><strong>{selectedCardIds.length.toLocaleString("ar")}</strong><span>كرت محدد للطباعة</span></div>}
+        {(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <div><strong>{selectedCardIds.length.toLocaleString("ar")}</strong><span>كرت محدد للطباعة</span></div>}
         {busy && <span className="card-results-loading">جارٍ تحديث النتائج…</span>}
       </div>
-      <div className="table-wrap card-management-table-wrap"><table className="card-management-table"><thead><tr>{(can("printing.create") && can("printing.credentials") && can("pos.view")) && user.card_visibility !== "search_any" && <th>تحديد</th>}<th>الرقم التسلسلي</th><th>اسم المستخدم</th><th>نوع الدخول</th><th>الباقة</th><th>الحالة</th><th>أول استخدام</th><th>تاريخ الانتهاء</th><th>وقت الجلسات المستخدم / المتبقي</th><th>الوقت المتبقي للصلاحية</th><th>الجلسات النشطة / المنتهية</th><th>آخر اتصال / تحديث الجلسة</th><th>الاستهلاك (رفع / تنزيل)</th><th>البيانات المستهلكة / المتبقية</th><th>حد التزامن المسموح</th><th>السرعة</th><th>مجاني</th>{can("sessions.view") && <th>الجلسات</th>}{(can("cards.update") || can("cards.delete")) && <th>الإجراءات</th>}</tr></thead><tbody>
+      <div className="table-wrap card-management-table-wrap"><table className="card-management-table"><thead><tr>{(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <th>تحديد</th>}<th>الرقم التسلسلي</th><th>اسم المستخدم</th><th>نوع الدخول</th><th>الباقة</th><th>الحالة</th><th>أول استخدام</th><th>تاريخ الانتهاء</th><th>وقت الجلسات المستخدم / المتبقي</th><th>الوقت المتبقي للصلاحية</th><th>الجلسات النشطة / المنتهية</th><th>آخر اتصال / تحديث الجلسة</th><th>الاستهلاك (رفع / تنزيل)</th><th>البيانات المستهلكة / المتبقية</th><th>حد التزامن المسموح</th><th>السرعة</th><th>مجاني</th>{can("sessions.view") && <th>الجلسات</th>}{(can("cards.update") || can("cards.delete")) && <th>الإجراءات</th>}</tr></thead><tbody>
         {cards.map((card) => {
           const snapshot = card.plan_snapshot ?? {};
           const remaining = typeof card.remaining_time_seconds === "number" ? card.remaining_time_seconds : null;
@@ -3131,7 +3138,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
             return mb >= 1024 ? `${(mb / 1024).toFixed(2)} جيجابايت` : `${mb.toFixed(1)} ميجابايت`;
           };
           return <tr key={card.id}>
-            {(can("printing.create") && can("printing.credentials") && can("pos.view")) && user.card_visibility !== "search_any" && <td><input type="checkbox" aria-label={`تحديد ${card.username}`} disabled={!isOriginalPrintEligible(card)} checked={selectedCardIds.includes(card.id)} onChange={() => toggleSelectedCard(card.id)} /></td>}
+            {(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <td><input type="checkbox" aria-label={`تحديد ${card.username}`} disabled={!isOriginalPrintEligible(card)} checked={selectedCardIds.includes(card.id)} onChange={() => toggleSelectedCard(card.id)} /></td>}
             <td>{card.serial_number}</td><td>{card.username}</td><td>{card.card_type}</td>
             <td>{plans.find((p) => p.id === card.plan_id)?.name ?? card.plan_id}</td>
             <td>{card.status === "generated" ? "منشأ" : card.status === "allocated" ? "مخصص لنقطة بيع" : card.status === "active" ? "متصل" : card.status === "suspended" ? "موقوف" : card.status === "cancelled" ? "ملغي" : card.status === "printed_free" ? "مجاني مطبوع" : card.status === "expired" ? "منتهي الصلاحية" : card.status === "exhausted" ? "نفد الرصيد" : card.status}</td>
@@ -3474,7 +3481,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
                 <h3>خيارات الطباعة</h3>
                 <div className="day-selector">
                   <label><input type="checkbox" checked={printOptions.show_username} onChange={(e) => setPrintOptions({ ...printOptions, show_username: e.target.checked })} /> إظهار اسم المستخدم</label>
-                  <label><input type="checkbox" checked={printOptions.show_password} onChange={(e) => setPrintOptions({ ...printOptions, show_password: e.target.checked })} /> إظهار كلمة المرور</label>
+                  <label><input type="checkbox" checked={effectivePrintOptions.show_password} disabled={!can("printing.credentials")} onChange={(e) => setPrintOptions({ ...printOptions, show_password: e.target.checked })} /> إظهار كلمة المرور (صلاحية مستقلة)</label>
                   <label><input type="checkbox" checked={printOptions.show_serial_number} onChange={(e) => setPrintOptions({ ...printOptions, show_serial_number: e.target.checked })} /> إظهار الرقم التسلسلي</label>
                   <label><input type="checkbox" checked={printOptions.show_plan} onChange={(e) => setPrintOptions({ ...printOptions, show_plan: e.target.checked })} /> إظهار اسم الباقة</label>
                   <label><input type="checkbox" checked={printOptions.show_price} onChange={(e) => setPrintOptions({ ...printOptions, show_price: e.target.checked })} /> إظهار السعر</label>
@@ -3483,12 +3490,12 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
                 </div>
               </div>
               <div className="pos-print-summary">تم اختيار {selectedPrintCardIds.length} كرت. الكروت المجانية تظهر في القسائم ولا تدخل في قيمة نقطة البيع.</div>
-              <button type="button" disabled={busy || selectedPrintCardIds.length === 0 || !selectedPoint?.is_active || !selectedPoint?.allow_printing || atDebtLimit || !can("printing.create") || !can("printing.credentials") || !can("templates.view")} onClick={printSelectedCards}>{busy ? "جارٍ التسجيل..." : "تسجيل دفعة الطباعة وتخصيص الكروت"}</button>
+              <button type="button" disabled={busy || selectedPrintCardIds.length === 0 || !selectedPoint?.is_active || !selectedPoint?.allow_printing || atDebtLimit || !can("printing.create") || !can("templates.view")} onClick={printSelectedCards}>{busy ? "جارٍ التسجيل..." : "تسجيل دفعة الطباعة وتخصيص الكروت"}</button>
             </div>
             {printPreviewCards.length > 0 && (
               <section className="voucher-print-preview">
                 <div className="voucher-toolbar">
-                  <div><strong>معاينة القسائم</strong><span>كلمات المرور تظهر في هذه المعاينة فقط ولا تظهر في سجل الكروت.</span></div>
+                  <div><strong>معاينة القسائم</strong><span>تظهر كلمات المرور في المعاينة فقط عند امتلاك صلاحيتها، ولا تظهر في سجل الكروت.</span></div>
                   <div>
                     <button type="button" onClick={() => window.print()}>طباعة القسائم</button>
                     <button type="button" className="secondary-button" onClick={() => setPrintPreviewCards([])}>إغلاق المعاينة</button>
@@ -3500,7 +3507,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
                       <div className="voucher-head"><strong>{String(selectedLayout.header_text ?? "الأسطورة نت")}</strong><span>{String(selectedLayout.footer_text ?? (card.is_free ? "كرت مجاني" : "بطاقة إنترنت"))}</span></div>
                       {printOptions.show_plan && selectedLayout.show_plan !== false && <div className="voucher-plan" style={layoutPosition("plan_x", "plan_y")}><span>الباقة</span><strong>{card.plan_name}</strong></div>}
                       {printOptions.show_username && selectedLayout.show_username !== false && <div className="voucher-user" style={layoutPosition("username_x", "username_y")}><span>اسم المستخدم</span><strong>{card.username}</strong></div>}
-                      {printOptions.show_password && selectedLayout.show_password !== false && <div className="voucher-password" style={layoutPosition("password_x", "password_y")}><span>كلمة المرور</span><strong>{card.password || "بدون كلمة مرور"}</strong></div>}
+                      {effectivePrintOptions.show_password && selectedLayout.show_password !== false && <div className="voucher-password" style={layoutPosition("password_x", "password_y")}><span>كلمة المرور</span><strong>{card.password || "بدون كلمة مرور"}</strong></div>}
                       {printOptions.show_limits && selectedLayout.show_limits !== false && <div className="voucher-limits" style={layoutPosition("limits_x", "limits_y")}><span>{card.data_limit_bytes == null ? "رصيد مفتوح" : (Number(card.data_limit_bytes) / (1024 ** 2)).toFixed(0) + " MB"} · {card.session_time_limit_seconds == null ? "وقت مفتوح" : (Number(card.session_time_limit_seconds) / 3600).toFixed(0) + " ساعة"} · {card.validity_period_seconds == null ? "صلاحية مفتوحة" : (Number(card.validity_period_seconds) / 86400).toFixed(0) + " يوم"}</span></div>}
                       <div className="voucher-foot"><span style={layoutPosition("serial_x", "serial_y")}>{printOptions.show_serial_number && selectedLayout.show_serial_number !== false ? card.serial_number : ""}</span><strong style={layoutPosition("price_x", "price_y")}>{printOptions.show_price && selectedLayout.show_price !== false ? (card.is_free ? "مجاني" : Number(card.price_snapshot).toLocaleString("en-US") + " ريال") : ""}</strong></div>
                     </article>
@@ -3513,7 +3520,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
               <table><thead><tr><th>التاريخ</th><th>القالب</th><th>عدد الكروت</th><th>النوع</th><th>الإجراء</th></tr></thead>
                 <tbody>{printHistory.map((job) => <tr key={job.id}>
                   <td>{new Date(job.created_at).toLocaleString("ar")}</td><td>{job.template_code || "افتراضي"}</td><td>{job.card_count}</td><td>{job.is_reprint ? "إعادة طباعة" : "طباعة أصلية"}</td>
-                  <td>{can("printing.reprint") && can("printing.credentials") && <button type="button" className="table-action" disabled={busy || !selectedPoint?.is_active || !selectedPoint?.allow_printing || atDebtLimit} onClick={() => reprintJob(job)}>إعادة طباعة</button>}</td>
+                  <td>{can("printing.reprint") && <button type="button" className="table-action" disabled={busy || !selectedPoint?.is_active || !selectedPoint?.allow_printing || atDebtLimit} onClick={() => reprintJob(job)}>إعادة طباعة</button>}</td>
                 </tr>)}</tbody>
               </table>
               {printHistory.length === 0 && <div className="empty-state">لا توجد عمليات طباعة لهذه النقطة.</div>}
@@ -3594,7 +3601,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
             <h3>خيارات الطباعة</h3>
             <div className="day-selector">
               <label><input type="checkbox" checked={printOptions.show_username} onChange={(event) => setPrintOptions({ ...printOptions, show_username: event.target.checked })} /> إظهار اسم المستخدم</label>
-              <label><input type="checkbox" checked={printOptions.show_password} onChange={(event) => setPrintOptions({ ...printOptions, show_password: event.target.checked })} /> إظهار كلمة المرور</label>
+              <label><input type="checkbox" checked={effectivePrintOptions.show_password} disabled={!can("printing.credentials")} onChange={(event) => setPrintOptions({ ...printOptions, show_password: event.target.checked })} /> إظهار كلمة المرور (صلاحية مستقلة)</label>
               <label><input type="checkbox" checked={printOptions.show_serial_number} onChange={(event) => setPrintOptions({ ...printOptions, show_serial_number: event.target.checked })} /> إظهار الرقم التسلسلي</label>
               <label><input type="checkbox" checked={printOptions.show_plan} onChange={(event) => setPrintOptions({ ...printOptions, show_plan: event.target.checked })} /> إظهار اسم الباقة</label>
               <label><input type="checkbox" checked={printOptions.show_price} onChange={(event) => setPrintOptions({ ...printOptions, show_price: event.target.checked })} /> إظهار السعر</label>
@@ -3611,7 +3618,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         {printPreviewCards.length > 0 && (
           <section className="voucher-print-preview">
             <div className="voucher-toolbar">
-              <div><strong>معاينة القسائم</strong><span>تظهر بيانات الدخول هنا بعد تسجيل الطباعة، ولا تُضاف إلى سجل الطباعة العام.</span></div>
+              <div><strong>معاينة القسائم</strong><span>تُخفى كلمات المرور عند غياب صلاحية بيانات الدخول، ولا تُضاف بياناتها إلى سجل الطباعة العام.</span></div>
               <div>
                 <button type="button" onClick={() => window.print()}>طباعة القسائم</button>
                 <button type="button" className="secondary-button" onClick={() => setPrintPreviewCards([])}>إغلاق المعاينة</button>
@@ -3634,7 +3641,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
                   <div className="voucher-head"><strong>{String(selectedLayout.header_text ?? "الأسطورة نت")}</strong><span>{String(selectedLayout.footer_text ?? (card.is_free ? "كرت مجاني" : "بطاقة إنترنت"))}</span></div>
                   {printOptions.show_plan && selectedLayout.show_plan !== false && <div className="voucher-plan" style={layoutPosition("plan_x", "plan_y")}><span>الباقة</span><strong>{card.plan_name}</strong></div>}
                   {printOptions.show_username && selectedLayout.show_username !== false && <div className="voucher-user" style={layoutPosition("username_x", "username_y")}><span>اسم المستخدم</span><strong>{card.username}</strong></div>}
-                  {printOptions.show_password && selectedLayout.show_password !== false && <div className="voucher-password" style={layoutPosition("password_x", "password_y")}><span>كلمة المرور</span><strong>{card.password || "بدون كلمة مرور"}</strong></div>}
+                  {effectivePrintOptions.show_password && selectedLayout.show_password !== false && <div className="voucher-password" style={layoutPosition("password_x", "password_y")}><span>كلمة المرور</span><strong>{card.password || "بدون كلمة مرور"}</strong></div>}
                   {printOptions.show_limits && selectedLayout.show_limits !== false && <div className="voucher-limits" style={layoutPosition("limits_x", "limits_y")}><span>{card.data_limit_bytes == null ? "رصيد مفتوح" : (Number(card.data_limit_bytes) / (1024 ** 2)).toFixed(0) + " MB"} · {card.session_time_limit_seconds == null ? "وقت مفتوح" : (Number(card.session_time_limit_seconds) / 3600).toFixed(0) + " ساعة"} · {card.validity_period_seconds == null ? "صلاحية مفتوحة" : (Number(card.validity_period_seconds) / 86400).toFixed(0) + " يوم"}</span></div>}
                   <div className="voucher-foot"><span style={layoutPosition("serial_x", "serial_y")}>{printOptions.show_serial_number && selectedLayout.show_serial_number !== false ? card.serial_number : ""}</span><strong style={layoutPosition("price_x", "price_y")}>{printOptions.show_price && selectedLayout.show_price !== false ? (card.is_free ? "مجاني" : Number(card.price_snapshot).toLocaleString("en-US") + " ريال") : ""}</strong></div>
                 </article>
@@ -4202,7 +4209,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
             </div>}
           </div>}
           {can("printing.view") && !(can("cards.view") && can("pos.view") && can("templates.view")) && <button className={page === "printing-history" ? "nav-item active" : "nav-item"} onClick={() => setPage("printing-history")}>سجل الطباعة</button>}
-          {can("printing.create") && can("printing.credentials") && !(can("cards.view") && can("pos.view") && can("templates.view")) && <button className={page === "printing-create" ? "nav-item active" : "nav-item"} onClick={() => setPage("printing-create")}>تنفيذ الطباعة</button>}
+          {can("printing.create") && !(can("cards.view") && can("pos.view") && can("templates.view")) && <button className={page === "printing-create" ? "nav-item active" : "nav-item"} onClick={() => setPage("printing-create")}>تنفيذ الطباعة</button>}
           {can("audit.view") && <button className={page === "audit" ? "nav-item active" : "nav-item"} onClick={() => setPage("audit")}>سجل عمليات النظام</button>}
           {user.roles.includes("owner") && <button className={page === "settings" ? "nav-item active" : "nav-item"} onClick={() => setPage("settings")}>الإعدادات والصيانة</button>}
         </nav>
@@ -4215,7 +4222,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         </header>
         {error && <div className="notice error-notice" role="alert">{error}</div>}
         {notice && <div className="notice success-notice" role="status">{notice}</div>}
-        {page === "settings" && user.roles.includes("owner") ? renderSystemSettings() : page === "audit" && can("audit.view") ? renderAuditLogs() : page === "admins" && user.roles.includes("owner") ? renderAdmins() : page === "overview" ? renderOverview() : page === "plans" && (can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete")) ? renderPlans() : page === "cards" && (can("cards.view") || (cardManagementTab === "sessions" && can("sessions.view"))) ? renderCards() : page === "card-create" && can("cards.create") ? renderCardCreate() : page === "card-delete" && can("cards.delete") ? renderCardDelete() : page === "printing-create" && can("printing.create") && can("printing.credentials") ? renderPrintingCreate() : page === "printing-history" && can("printing.view") ? renderPrintingHistory() : page === "pos" && (can("printing.view") || can("printing.create") || can("printing.reprint")) && can("cards.view") && can("pos.view") && can("templates.view") ? renderPos() : page === "pos-management" && (can("pos.view") || can("pos.create")) ? renderPosManagement() : page === "batches" && can("cards.view") ? renderBatches() : page === "finance-entry" && (can("finance.create") || can("finance.update") || can("finance.delete")) ? renderFinanceEntry() : page === "reports" && (can("reports.view") || can("finance.view")) ? renderReports() : page === "templates" && can("templates.view") ? renderTemplates() : page === "routers" && can("routers.view") ? renderRouters() : renderOverview()}
+        {page === "settings" && user.roles.includes("owner") ? renderSystemSettings() : page === "audit" && can("audit.view") ? renderAuditLogs() : page === "admins" && user.roles.includes("owner") ? renderAdmins() : page === "overview" ? renderOverview() : page === "plans" && (can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete")) ? renderPlans() : page === "cards" && (can("cards.view") || (cardManagementTab === "sessions" && can("sessions.view"))) ? renderCards() : page === "card-create" && can("cards.create") ? renderCardCreate() : page === "card-delete" && can("cards.delete") ? renderCardDelete() : page === "printing-create" && can("printing.create") ? renderPrintingCreate() : page === "printing-history" && can("printing.view") ? renderPrintingHistory() : page === "pos" && (can("printing.view") || can("printing.create") || can("printing.reprint")) && can("cards.view") && can("pos.view") && can("templates.view") ? renderPos() : page === "pos-management" && (can("pos.view") || can("pos.create")) ? renderPosManagement() : page === "batches" && can("cards.view") ? renderBatches() : page === "finance-entry" && (can("finance.create") || can("finance.update") || can("finance.delete")) ? renderFinanceEntry() : page === "reports" && (can("reports.view") || can("finance.view")) ? renderReports() : page === "templates" && can("templates.view") ? renderTemplates() : page === "routers" && can("routers.view") ? renderRouters() : renderOverview()}
         <footer>© شبكة الأسطورة نت · ALOSTORA-RADIUS</footer>
       </section>
     </main>

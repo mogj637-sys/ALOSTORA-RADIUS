@@ -188,8 +188,11 @@ def require_print_job_permission(payload: PrintJobCreate, user: AdminUser = Depe
     if not has_permission(user, required_action):
         message = "ليست لديك صلاحية إعادة الطباعة" if payload.is_reprint else "ليست لديك صلاحية تنفيذ الطباعة"
         raise HTTPException(status_code=403, detail=message)
-    if not has_permission(user, "printing.credentials"):
-        raise HTTPException(status_code=403, detail="تتطلب الطباعة صلاحية مستقلة لعرض بيانات دخول الكروت")
+    if payload.print_options.show_password and not has_permission(user, "printing.credentials"):
+        raise HTTPException(
+            status_code=403,
+            detail="إظهار كلمات المرور يتطلب صلاحية مستقلة لبيانات الدخول",
+        )
     return user
 
 
@@ -203,6 +206,7 @@ def create_print_job(
     # Voucher credentials are returned only to accounts explicitly granted credential access.
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
     response.headers["Pragma"] = "no-cache"
+    include_credentials = payload.print_options.show_password
     if not any(role.code == "owner" for role in user.roles) and payload.point_of_sale_id not in {point.id for point in user.point_of_sales}:
         raise HTTPException(status_code=403, detail="لا تملك صلاحية الطباعة لنقطة البيع هذه")
     point_of_sale = (
@@ -256,7 +260,7 @@ def create_print_job(
         if any(card.batch_id is not None and card.batch_id not in allowed_batch_ids for card in cards):
             raise HTTPException(status_code=403, detail="لا تملك صلاحية طباعة كروت مخصصة لنقطة بيع أخرى")
 
-    existing = _existing_job(db, payload, include_credentials=True)
+    existing = _existing_job(db, payload, include_credentials=include_credentials)
     if existing is not None:
         return existing
 
@@ -459,9 +463,9 @@ def create_print_job(
         db.refresh(job)
     except IntegrityError:
         db.rollback()
-        existing = _existing_job(db, payload, include_credentials=True)
+        existing = _existing_job(db, payload, include_credentials=include_credentials)
         if existing is not None:
             return existing
         raise HTTPException(status_code=409, detail="تعذر تسجيل عملية الطباعة بسبب تعارض؛ لم يتم ترحيل المخزون")
 
-    return _response(job, db, include_credentials=True)
+    return _response(job, db, include_credentials=include_credentials)

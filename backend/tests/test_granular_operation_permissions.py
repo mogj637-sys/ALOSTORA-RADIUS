@@ -632,13 +632,14 @@ def test_point_of_sale_delete_is_scoped_and_preserves_other_admin_assignments(ow
                     )
                 client.delete(f"/api/v1/points-of-sale/{cleanup_point_id}", headers=owner_headers)
 
-def test_printing_create_works_without_card_pos_or_template_view(owner_client):
+def test_printing_create_and_reprint_do_not_require_credential_disclosure(owner_client):
     client, owner_headers, _ = owner_client
     suffix = secrets.token_hex(5)
     point_id = None
     plan_id = None
     template_code = "CI-PRINT-ONLY-" + suffix.upper()
-    card_id = None
+    credential_card_id = None
+    non_credential_card_id = None
     role_code = None
     username = None
     create_only_role_code = None
@@ -677,21 +678,35 @@ def test_printing_create_works_without_card_pos_or_template_view(owner_client):
         )
         assert template.status_code == 201, template.text
 
-        card = client.post(
+        credential_card = client.post(
             "/api/v1/cards/single",
             headers=owner_headers,
             json={
                 "plan_id": plan_id,
-                "username": "CI_PRINT_ONLY_" + suffix.upper(),
+                "username": "CI_PRINT_CREDENTIAL_" + suffix.upper(),
                 "card_type": "same_credentials",
                 "template_code": template_code,
                 "point_of_sale_id": point_id,
             },
         )
-        assert card.status_code == 201, card.text
-        card_id = card.json()["id"]
+        assert credential_card.status_code == 201, credential_card.text
+        credential_card_id = credential_card.json()["id"]
 
-        role_code, username, _, staff_headers = _create_role_user(
+        non_credential_card = client.post(
+            "/api/v1/cards/single",
+            headers=owner_headers,
+            json={
+                "plan_id": plan_id,
+                "username": "CI_PRINT_NO_CREDENTIAL_" + suffix.upper(),
+                "card_type": "same_credentials",
+                "template_code": template_code,
+                "point_of_sale_id": point_id,
+            },
+        )
+        assert non_credential_card.status_code == 201, non_credential_card.text
+        non_credential_card_id = non_credential_card.json()["id"]
+
+        role_code, username, _, credential_headers = _create_role_user(
             client,
             owner_headers,
             ["printing.create", "printing.credentials"],
@@ -703,56 +718,69 @@ def test_printing_create_works_without_card_pos_or_template_view(owner_client):
             ["printing.create"],
             point_ids=[point_id],
         )
-        denied_template_options = client.get("/api/v1/card-templates/printing-options", headers=create_only_headers)
-        assert denied_template_options.status_code == 403
-        denied_selection = client.post(
-            "/api/v1/cards/print-selection/resolve",
-            headers=create_only_headers,
-            json={"identifiers": [card.json()["username"]], "point_of_sale_id": point_id},
-        )
-        assert denied_selection.status_code == 403
 
-        identity = client.get("/api/v1/auth/me", headers=staff_headers)
+        identity = client.get("/api/v1/auth/me", headers=create_only_headers)
         assert identity.status_code == 200
+        assert "printing.credentials" not in identity.json()["permissions"]
         assert "cards.view" not in identity.json()["permissions"]
         assert "pos.view" not in identity.json()["permissions"]
         assert "templates.view" not in identity.json()["permissions"]
 
-        options = client.get(
-            "/api/v1/points-of-sale/operation-options?operation=printing.create",
-            headers=staff_headers,
+        template_options = client.get(
+            "/api/v1/card-templates/printing-options",
+            headers=create_only_headers,
         )
-        assert options.status_code == 200, options.text
-        assert [item["id"] for item in options.json()] == [point_id]
-        assert "phone" not in options.json()[0]
-        assert "debt_limit" not in options.json()[0]
-
-        assert client.get("/api/v1/points-of-sale", headers=staff_headers).status_code == 403
-        assert client.get("/api/v1/cards", headers=staff_headers).status_code == 403
-        assert client.get("/api/v1/card-templates", headers=staff_headers).status_code == 403
-
-        template_options = client.get("/api/v1/card-templates/printing-options", headers=staff_headers)
         assert template_options.status_code == 200, template_options.text
-        template_option_items = template_options.json()
-        assert any(item["plan_id"] is None for item in template_option_items)
-        assert any(item["code"] == template_code for item in template_option_items)
+        assert any(item["code"] == template_code for item in template_options.json())
 
-        resolved = client.post(
-            "/api/v1/cards/print-selection/resolve",
-            headers=staff_headers,
-            json={"identifiers": [card.json()["username"]], "point_of_sale_id": point_id},
+        operation_options = client.get(
+            "/api/v1/points-of-sale/operation-options?operation=printing.create",
+            headers=create_only_headers,
         )
-        assert resolved.status_code == 200, resolved.text
-        assert resolved.json()["matched_count"] == 1
-        selected = resolved.json()["items"][0]
-        assert selected["template_code"] == template_code
+        assert operation_options.status_code == 200, operation_options.text
+        assert [item["id"] for item in operation_options.json()] == [point_id]
+        assert "phone" not in operation_options.json()[0]
+        assert "debt_limit" not in operation_options.json()[0]
+
+        resolved_without_credentials = client.post(
+            "/api/v1/cards/print-selection/resolve",
+            headers=create_only_headers,
+            json={
+                "identifiers": [non_credential_card.json()["username"]],
+                "point_of_sale_id": point_id,
+            },
+        )
+        assert resolved_without_credentials.status_code == 200, resolved_without_credentials.text
+        assert resolved_without_credentials.json()["matched_count"] == 1
+        selected = resolved_without_credentials.json()["items"][0]
+        assert selected["id"] == non_credential_card_id
         assert "password" not in selected
 
-        printed = client.post(
+        assert client.get("/api/v1/points-of-sale", headers=create_only_headers).status_code == 403
+        assert client.get("/api/v1/cards", headers=create_only_headers).status_code == 403
+        assert client.get("/api/v1/card-templates", headers=create_only_headers).status_code == 403
+
+        printed_without_credentials = client.post(
             "/api/v1/print-jobs",
-            headers=staff_headers,
+            headers=create_only_headers,
             json={
-                "idempotency_key": "ci-print-only-" + suffix,
+                "idempotency_key": "ci-print-no-credentials-" + suffix,
+                "point_of_sale_id": point_id,
+                "card_ids": [selected["id"]],
+                "template_code": template_code,
+                "is_reprint": False,
+                "print_options": {"show_password": False},
+            },
+        )
+        assert printed_without_credentials.status_code == 201, printed_without_credentials.text
+        assert printed_without_credentials.json()["print_options"]["show_password"] is False
+        assert printed_without_credentials.json()["items"][0]["password"] is None
+
+        denied_password_disclosure = client.post(
+            "/api/v1/print-jobs",
+            headers=create_only_headers,
+            json={
+                "idempotency_key": "ci-print-denied-password-" + suffix,
                 "point_of_sale_id": point_id,
                 "card_ids": [selected["id"]],
                 "template_code": template_code,
@@ -760,9 +788,82 @@ def test_printing_create_works_without_card_pos_or_template_view(owner_client):
                 "print_options": {"show_password": True},
             },
         )
-        assert printed.status_code == 201, printed.text
-        assert printed.json()["items"][0]["password"] == card.json()["username"]
-        assert client.get(f"/api/v1/print-jobs?point_of_sale_id={point_id}", headers=staff_headers).status_code == 403
+        assert denied_password_disclosure.status_code == 403
+
+        updated_role = client.put(
+            f"/api/v1/admins/roles/{create_only_role_code}/permissions",
+            headers=owner_headers,
+            json={"permission_codes": ["printing.create", "printing.reprint"]},
+        )
+        assert updated_role.status_code == 200, updated_role.text
+
+        reprinted_without_credentials = client.post(
+            "/api/v1/print-jobs",
+            headers=create_only_headers,
+            json={
+                "idempotency_key": "ci-reprint-no-credentials-" + suffix,
+                "point_of_sale_id": point_id,
+                "card_ids": [selected["id"]],
+                "template_code": template_code,
+                "is_reprint": True,
+                "print_options": {"show_password": False},
+            },
+        )
+        assert reprinted_without_credentials.status_code == 201, reprinted_without_credentials.text
+        assert reprinted_without_credentials.json()["items"][0]["password"] is None
+
+        denied_reprint_disclosure = client.post(
+            "/api/v1/print-jobs",
+            headers=create_only_headers,
+            json={
+                "idempotency_key": "ci-reprint-denied-password-" + suffix,
+                "point_of_sale_id": point_id,
+                "card_ids": [selected["id"]],
+                "template_code": template_code,
+                "is_reprint": True,
+                "print_options": {"show_password": True},
+            },
+        )
+        assert denied_reprint_disclosure.status_code == 403
+
+        credential_identity = client.get("/api/v1/auth/me", headers=credential_headers)
+        assert credential_identity.status_code == 200
+        assert "printing.credentials" in credential_identity.json()["permissions"]
+        credential_options = client.get(
+            "/api/v1/card-templates/printing-options",
+            headers=credential_headers,
+        )
+        assert credential_options.status_code == 200, credential_options.text
+
+        credential_selection = client.post(
+            "/api/v1/cards/print-selection/resolve",
+            headers=credential_headers,
+            json={
+                "identifiers": [credential_card.json()["username"]],
+                "point_of_sale_id": point_id,
+            },
+        )
+        assert credential_selection.status_code == 200, credential_selection.text
+        credential_selected = credential_selection.json()["items"][0]
+        printed_with_credentials = client.post(
+            "/api/v1/print-jobs",
+            headers=credential_headers,
+            json={
+                "idempotency_key": "ci-print-with-credentials-" + suffix,
+                "point_of_sale_id": point_id,
+                "card_ids": [credential_selected["id"]],
+                "template_code": template_code,
+                "is_reprint": False,
+                "print_options": {"show_password": True},
+            },
+        )
+        assert printed_with_credentials.status_code == 201, printed_with_credentials.text
+        assert printed_with_credentials.json()["items"][0]["password"] == credential_card.json()["username"]
+
+        assert client.get(
+            f"/api/v1/print-jobs?point_of_sale_id={point_id}",
+            headers=credential_headers,
+        ).status_code == 403
     finally:
         if role_code and username:
             _cleanup_role_user(role_code, username)
@@ -779,9 +880,10 @@ def test_printing_create_works_without_card_pos_or_template_view(owner_client):
             cleanup.query(PosInventoryMovement).filter(PosInventoryMovement.point_of_sale_id == point_id).delete(synchronize_session=False)
             cleanup.query(PosAccountEntry).filter(PosAccountEntry.point_of_sale_id == point_id).delete(synchronize_session=False)
             cleanup.query(PrintJob).filter(PrintJob.point_of_sale_id == point_id).delete(synchronize_session=False)
-        if card_id is not None:
-            cleanup.query(CardEvent).filter(CardEvent.card_id == card_id).delete(synchronize_session=False)
-            cleanup.query(Card).filter(Card.id == card_id).delete(synchronize_session=False)
+        for card_id in (credential_card_id, non_credential_card_id):
+            if card_id is not None:
+                cleanup.query(CardEvent).filter(CardEvent.card_id == card_id).delete(synchronize_session=False)
+                cleanup.query(Card).filter(Card.id == card_id).delete(synchronize_session=False)
         if point_id is not None:
             cleanup.query(CardBatch).filter(CardBatch.point_of_sale_id == point_id).delete(synchronize_session=False)
         cleanup.query(CardTemplate).filter(CardTemplate.code == template_code).delete(synchronize_session=False)
@@ -791,3 +893,4 @@ def test_printing_create_works_without_card_pos_or_template_view(owner_client):
             cleanup.query(PointOfSale).filter(PointOfSale.id == point_id).delete(synchronize_session=False)
         cleanup.commit()
         cleanup.close()
+
