@@ -452,6 +452,171 @@ def test_expired_card_reprint_is_limited_to_original_pos_without_new_movements(o
     assert sum(event.event_type == "reprinted" for event in events) == 1
     db.close()
 
+
+def test_reprint_requires_active_printing_point_and_rejects_cancelled_free_card(owner_client):
+    client, headers, _ = owner_client
+    plan = client.post(
+        "/api/v1/plans",
+        headers=headers,
+        json={
+            "code": "REPRINT-POS-" + secrets.token_hex(4).upper(),
+            "name": "Reprint point state test plan",
+            "price": "18.00",
+        },
+    )
+    assert plan.status_code == 201, plan.text
+
+    commercial = client.post(
+        "/api/v1/cards/single",
+        headers=headers,
+        json={
+            "plan_id": plan.json()["id"],
+            "username": "RPOS" + secrets.token_hex(5).upper(),
+            "card_type": "username_only",
+        },
+    )
+    assert commercial.status_code == 201, commercial.text
+
+    free = client.post(
+        "/api/v1/cards/single",
+        headers=headers,
+        json={
+            "plan_id": plan.json()["id"],
+            "username": "RFREE" + secrets.token_hex(5).upper(),
+            "card_type": "username_only",
+            "is_free": True,
+        },
+    )
+    assert free.status_code == 201, free.text
+
+    db = SessionLocal()
+    pos = PointOfSale(
+        code="POS-RSTATE-" + secrets.token_hex(4).upper(),
+        name="CI reprint state point",
+        is_active=True,
+        allow_printing=True,
+    )
+    db.add(pos)
+    db.commit()
+    pos_id = pos.id
+    db.close()
+
+    commercial_id = commercial.json()["id"]
+    free_id = free.json()["id"]
+    original_payload = {
+        "idempotency_key": "original-state-" + secrets.token_hex(12),
+        "point_of_sale_id": pos_id,
+        "card_ids": [commercial_id, free_id],
+        "template_code": "green-voucher",
+    }
+    original = client.post("/api/v1/print-jobs", headers=headers, json=original_payload)
+    assert original.status_code == 201, original.text
+    original_job_id = original.json()["id"]
+
+    db = SessionLocal()
+    movements_before = db.query(PosInventoryMovement).filter_by(
+        point_of_sale_id=pos_id
+    ).count()
+    ledger_before = db.query(PosAccountEntry).filter_by(
+        point_of_sale_id=pos_id
+    ).count()
+    jobs_before = db.query(PrintJob).filter_by(point_of_sale_id=pos_id).count()
+    point = db.get(PointOfSale, pos_id)
+    point.is_active = False
+    db.commit()
+    db.close()
+
+    blocked_inactive = client.post(
+        "/api/v1/print-jobs",
+        headers=headers,
+        json={
+            **original_payload,
+            "idempotency_key": "reprint-inactive-" + secrets.token_hex(12),
+            "card_ids": [commercial_id],
+            "is_reprint": True,
+        },
+    )
+    assert blocked_inactive.status_code == 409, blocked_inactive.text
+
+    # A retry of the already-created original job remains idempotent after the POS is disabled.
+    repeated_original = client.post(
+        "/api/v1/print-jobs",
+        headers=headers,
+        json=original_payload,
+    )
+    assert repeated_original.status_code == 201, repeated_original.text
+    assert repeated_original.json()["id"] == original_job_id
+
+    db = SessionLocal()
+    point = db.get(PointOfSale, pos_id)
+    point.is_active = True
+    point.allow_printing = False
+    db.commit()
+    db.close()
+
+    blocked_disabled_printing = client.post(
+        "/api/v1/print-jobs",
+        headers=headers,
+        json={
+            **original_payload,
+            "idempotency_key": "reprint-disabled-" + secrets.token_hex(12),
+            "card_ids": [commercial_id],
+            "is_reprint": True,
+        },
+    )
+    assert blocked_disabled_printing.status_code == 409, blocked_disabled_printing.text
+
+    db = SessionLocal()
+    point = db.get(PointOfSale, pos_id)
+    point.allow_printing = True
+    db.commit()
+    db.close()
+
+    cancelled = client.patch(
+        f"/api/v1/cards/{free_id}/status",
+        headers=headers,
+        json={"action": "cancel"},
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"
+
+    blocked_cancelled = client.post(
+        "/api/v1/print-jobs",
+        headers=headers,
+        json={
+            **original_payload,
+            "idempotency_key": "reprint-cancelled-" + secrets.token_hex(12),
+            "card_ids": [free_id],
+            "is_reprint": True,
+        },
+    )
+    assert blocked_cancelled.status_code == 409, blocked_cancelled.text
+
+    db = SessionLocal()
+    commercial_card = db.get(Card, UUID(commercial_id))
+    free_card = db.get(Card, UUID(free_id))
+    assert commercial_card.status == "allocated"
+    assert commercial_card.assigned_pos_id == pos_id
+    assert free_card.status == "cancelled"
+    assert free_card.assigned_pos_id is None
+    assert db.query(PosInventoryMovement).filter_by(
+        point_of_sale_id=pos_id
+    ).count() == movements_before
+    assert db.query(PosAccountEntry).filter_by(
+        point_of_sale_id=pos_id
+    ).count() == ledger_before
+    assert db.query(PrintJob).filter_by(point_of_sale_id=pos_id).count() == jobs_before
+
+    events = db.query(CardEvent).filter(
+        CardEvent.card_id.in_([UUID(commercial_id), UUID(free_id)])
+    ).all()
+    assert sum(event.event_type == "printed_to_pos" for event in events) == 1
+    assert sum(event.event_type == "printed_free" for event in events) == 1
+    assert sum(event.event_type == "cancelled" for event in events) == 1
+    assert sum(event.event_type == "reprinted" for event in events) == 0
+    db.close()
+
+
 def test_print_idempotency_key_cannot_be_reused_for_different_payload(owner_client):
     client, headers, _ = owner_client
     code = "IDEMP-" + secrets.token_hex(4).upper()
