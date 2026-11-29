@@ -281,3 +281,16 @@ def test_preview_does_not_stringify_unsupported_objects_into_safe_snapshot():
     assert result["safe_snapshot"]["metadata"]["extension"] is None
     assert result["safe_snapshot"]["opaque"] is None
     assert "opaque-object-secret-must-not-leak" not in repr(result)
+
+
+def test_preview_redacts_compact_password_hash_alias():
+    result = build_user_manager_preview([{
+        "external_id": "*18",
+        "username": "hashed-card",
+        "passhash": "sensitive-verifier",
+    }])[0]
+
+    assert "passhash" not in result["safe_snapshot"]
+    assert result["credential_mode"] is None
+    assert result["credential_state"] == "verifier_unverified"
+    assert "sensitive-verifier" not in repr(result)

@@ -18,9 +18,9 @@ SENSITIVE_KEYS = {
     "apipassword", "routerpassword", "routerospassword", "radiussecret",
     "sharedsecret", "clientsecret", "passphrase", "token", "accesstoken",
     "authtoken", "credential", "credentialciphertext", "passwordhash",
-    "hashpassword", "verifier", "hash",
+    "hashpassword", "passhash", "verifier", "hash",
 }
-VERIFIER_KEYS = {"passwordhash", "hashpassword", "verifier", "hash"}
+VERIFIER_KEYS = {"passwordhash", "hashpassword", "passhash", "verifier", "hash"}
 PASSWORD_KEYS = (
     "password",
     "passwd",
