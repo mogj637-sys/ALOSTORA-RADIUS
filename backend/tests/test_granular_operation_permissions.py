@@ -697,7 +697,7 @@ def test_printing_create_and_reprint_do_not_require_credential_disclosure(owner_
             headers=owner_headers,
             json={
                 "plan_id": plan_id,
-                "username": "CI_PRINT_NO_CREDENTIAL_" + suffix.upper(),
+                "username": "CI_PRINT_NC_" + suffix.upper(),
                 "card_type": "same_credentials",
                 "template_code": template_code,
                 "point_of_sale_id": point_id,
