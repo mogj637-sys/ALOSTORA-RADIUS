@@ -894,3 +894,181 @@ def test_printing_create_and_reprint_do_not_require_credential_disclosure(owner_
         cleanup.commit()
         cleanup.close()
 
+def test_printing_reprint_permission_is_separate_from_create_credentials_and_pos_scope(owner_client):
+    client, owner_headers, _ = owner_client
+    suffix = secrets.token_hex(5).upper()
+    point_a_id = None
+    point_b_id = None
+    plan_id = None
+    card_id = None
+    role_code = None
+    username = None
+
+    try:
+        point_a = client.post(
+            "/api/v1/points-of-sale",
+            headers=owner_headers,
+            json={"code": "CI-RPR-A-" + suffix, "name": "CI نقطة إعادة الطباعة أ"},
+        )
+        assert point_a.status_code == 201, point_a.text
+        point_a_id = point_a.json()["id"]
+
+        point_b = client.post(
+            "/api/v1/points-of-sale",
+            headers=owner_headers,
+            json={"code": "CI-RPR-B-" + suffix, "name": "CI نقطة إعادة الطباعة ب"},
+        )
+        assert point_b.status_code == 201, point_b.text
+        point_b_id = point_b.json()["id"]
+
+        plan = client.post(
+            "/api/v1/plans",
+            headers=owner_headers,
+            json={
+                "code": "CI-RPR-PLAN-" + suffix,
+                "name": "CI باقة صلاحية إعادة الطباعة",
+                "price": "10.00",
+            },
+        )
+        assert plan.status_code == 201, plan.text
+        plan_id = plan.json()["id"]
+
+        created = client.post(
+            "/api/v1/cards/single",
+            headers=owner_headers,
+            json={
+                "plan_id": plan_id,
+                "username": "CI_RPR_" + suffix,
+                "card_type": "same_credentials",
+            },
+        )
+        assert created.status_code == 201, created.text
+        card_id = created.json()["id"]
+
+        original = client.post(
+            "/api/v1/print-jobs",
+            headers=owner_headers,
+            json={
+                "idempotency_key": "ci-rpr-original-" + suffix,
+                "point_of_sale_id": point_a_id,
+                "card_ids": [card_id],
+                "print_options": {"show_password": False},
+            },
+        )
+        assert original.status_code == 201, original.text
+        assert original.json()["is_reprint"] is False
+
+        role_code, username, _, reprint_headers = _create_role_user(
+            client,
+            owner_headers,
+            ["printing.reprint"],
+            point_ids=[point_a_id],
+        )
+        identity = client.get("/api/v1/auth/me", headers=reprint_headers)
+        assert identity.status_code == 200, identity.text
+        assert identity.json()["permissions"] == ["printing.reprint"]
+        assert "printing.create" not in identity.json()["permissions"]
+        assert "printing.credentials" not in identity.json()["permissions"]
+        assert "printing.view" not in identity.json()["permissions"]
+
+        denied_original = client.post(
+            "/api/v1/print-jobs",
+            headers=reprint_headers,
+            json={
+                "idempotency_key": "ci-rpr-create-denied-" + suffix,
+                "point_of_sale_id": point_a_id,
+                "card_ids": [card_id],
+                "print_options": {"show_password": False},
+            },
+        )
+        assert denied_original.status_code == 403
+
+        denied_outside_scope = client.post(
+            "/api/v1/print-jobs",
+            headers=reprint_headers,
+            json={
+                "idempotency_key": "ci-rpr-outside-" + suffix,
+                "point_of_sale_id": point_b_id,
+                "card_ids": [card_id],
+                "is_reprint": True,
+                "print_options": {"show_password": False},
+            },
+        )
+        assert denied_outside_scope.status_code == 403
+
+        denied_credentials = client.post(
+            "/api/v1/print-jobs",
+            headers=reprint_headers,
+            json={
+                "idempotency_key": "ci-rpr-credentials-denied-" + suffix,
+                "point_of_sale_id": point_a_id,
+                "card_ids": [card_id],
+                "is_reprint": True,
+                "print_options": {"show_password": True},
+            },
+        )
+        assert denied_credentials.status_code == 403
+
+        history_without_view = client.get(
+            f"/api/v1/print-jobs?point_of_sale_id={point_a_id}",
+            headers=reprint_headers,
+        )
+        assert history_without_view.status_code == 403
+
+        reprinted = client.post(
+            "/api/v1/print-jobs",
+            headers=reprint_headers,
+            json={
+                "idempotency_key": "ci-rpr-allowed-" + suffix,
+                "point_of_sale_id": point_a_id,
+                "card_ids": [card_id],
+                "is_reprint": True,
+                "print_options": {"show_password": False},
+            },
+        )
+        assert reprinted.status_code == 201, reprinted.text
+        assert reprinted.json()["is_reprint"] is True
+        assert reprinted.json()["total_amount"] == "0.00"
+        assert reprinted.json()["items"][0]["password"] is None
+    finally:
+        if role_code and username:
+            _cleanup_role_user(role_code, username)
+        cleanup = SessionLocal()
+        point_ids = [value for value in (point_a_id, point_b_id) if value is not None]
+        if point_ids:
+            job_ids = [
+                row[0]
+                for row in cleanup.query(PrintJob.id)
+                .filter(PrintJob.point_of_sale_id.in_(point_ids))
+                .all()
+            ]
+            if job_ids:
+                cleanup.query(PrintJobItem).filter(
+                    PrintJobItem.print_job_id.in_(job_ids)
+                ).delete(synchronize_session=False)
+            cleanup.query(PosInventoryMovement).filter(
+                PosInventoryMovement.point_of_sale_id.in_(point_ids)
+            ).delete(synchronize_session=False)
+            cleanup.query(PosAccountEntry).filter(
+                PosAccountEntry.point_of_sale_id.in_(point_ids)
+            ).delete(synchronize_session=False)
+            cleanup.query(PrintJob).filter(
+                PrintJob.point_of_sale_id.in_(point_ids)
+            ).delete(synchronize_session=False)
+        if card_id is not None:
+            cleanup.query(CardEvent).filter(CardEvent.card_id == card_id).delete(
+                synchronize_session=False
+            )
+            cleanup.query(Card).filter(Card.id == card_id).delete(
+                synchronize_session=False
+            )
+        if plan_id is not None:
+            cleanup.query(Plan).filter(Plan.id == plan_id).delete(
+                synchronize_session=False
+            )
+        if point_ids:
+            cleanup.query(PointOfSale).filter(PointOfSale.id.in_(point_ids)).delete(
+                synchronize_session=False
+            )
+        cleanup.commit()
+        cleanup.close()
