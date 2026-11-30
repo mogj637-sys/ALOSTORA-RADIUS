@@ -971,6 +971,26 @@ def test_printing_reprint_permission_is_separate_from_create_credentials_and_pos
         assert "printing.credentials" not in identity.json()["permissions"]
         assert "printing.view" not in identity.json()["permissions"]
 
+        reprint_options = client.get(
+            "/api/v1/print-jobs/reprint-options?limit=100",
+            headers=reprint_headers,
+        )
+        assert reprint_options.status_code == 200, reprint_options.text
+        assert len(reprint_options.json()) == 1
+        option = reprint_options.json()[0]
+        assert option["point_of_sale_id"] == point_a_id
+        assert option["card_ids"] == [str(card_id)]
+        assert option["print_options"]["show_password"] is False
+        assert "cards" not in option
+        assert "username" not in option
+        assert "password" not in option
+
+        outside_options = client.get(
+            f"/api/v1/print-jobs/reprint-options?point_of_sale_id={point_b_id}",
+            headers=reprint_headers,
+        )
+        assert outside_options.status_code == 403
+
         denied_original = client.post(
             "/api/v1/print-jobs",
             headers=reprint_headers,
@@ -1030,6 +1050,13 @@ def test_printing_reprint_permission_is_separate_from_create_credentials_and_pos
         assert reprinted.json()["is_reprint"] is True
         assert reprinted.json()["total_amount"] == "0.00"
         assert reprinted.json()["items"][0]["password"] is None
+        refreshed_options = client.get(
+            "/api/v1/print-jobs/reprint-options?limit=100",
+            headers=reprint_headers,
+        )
+        assert refreshed_options.status_code == 200, refreshed_options.text
+        assert len(refreshed_options.json()) == 1
+        assert refreshed_options.json()[0]["id"] == option["id"]
     finally:
         if role_code and username:
             _cleanup_role_user(role_code, username)

@@ -30,6 +30,7 @@ from app.schemas.print_jobs import (
     PrintJobHistoryResponse,
     PrintJobItemResponse,
     PrintJobResponse,
+    PrintJobReprintOptionResponse,
 )
 
 router = APIRouter(
@@ -181,6 +182,69 @@ def list_print_jobs(
         )
         for job in jobs
     ]
+
+
+
+@router.get(
+    "/reprint-options",
+    response_model=list[PrintJobReprintOptionResponse],
+)
+def list_reprint_options(
+    point_of_sale_id: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    response: Response = None,
+    db: Session = Depends(get_db),
+    user: AdminUser = Depends(require_permission("printing.reprint")),
+):
+    # Reprint-only accounts receive only original job identifiers needed by the
+    # reprint operation. Card usernames, serials and credentials are not exposed.
+    response.headers["Cache-Control"] = "no-store, private"
+    is_system_owner = any(role.code == "owner" for role in user.roles)
+    assigned_point_ids = {point.id for point in user.point_of_sales}
+    query = db.query(PrintJob).filter(PrintJob.is_reprint.is_(False))
+
+    if point_of_sale_id is not None:
+        if not is_system_owner and point_of_sale_id not in assigned_point_ids:
+            raise HTTPException(status_code=403, detail="لا تملك صلاحية إعادة الطباعة لنقطة البيع هذه")
+        point = db.get(PointOfSale, point_of_sale_id)
+        if point is None:
+            raise HTTPException(status_code=404, detail="نقطة البيع غير موجودة")
+        query = query.filter(PrintJob.point_of_sale_id == point_of_sale_id)
+    elif not is_system_owner:
+        if not assigned_point_ids:
+            return []
+        query = query.filter(PrintJob.point_of_sale_id.in_(assigned_point_ids))
+
+    jobs = (
+        query
+        .order_by(PrintJob.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    point_ids = {job.point_of_sale_id for job in jobs}
+    point_names = {
+        point.id: point.name
+        for point in db.query(PointOfSale).filter(PointOfSale.id.in_(point_ids)).all()
+    } if point_ids else {}
+
+    result = []
+    may_disclose_credentials = has_permission(user, "printing.credentials")
+    for job in jobs:
+        options = dict(job.print_options or {})
+        options["show_password"] = bool(options.get("show_password")) and may_disclose_credentials
+        result.append(
+            PrintJobReprintOptionResponse(
+                id=job.id,
+                point_of_sale_id=job.point_of_sale_id,
+                point_of_sale_name=point_names.get(job.point_of_sale_id, "نقطة بيع غير متاحة"),
+                template_code=job.template_code,
+                card_count=job.card_count,
+                created_at=job.created_at,
+                card_ids=[item.card_id for item in job.items],
+                print_options=options,
+            )
+        )
+    return result
 
 
 def require_print_job_permission(payload: PrintJobCreate, user: AdminUser = Depends(get_current_user)) -> AdminUser:

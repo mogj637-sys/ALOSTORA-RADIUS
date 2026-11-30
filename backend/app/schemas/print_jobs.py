@@ -74,3 +74,14 @@ class PrintJobHistoryResponse(BaseModel):
     print_options: dict
     created_at: datetime
     cards: list[PrintJobHistoryCardResponse]
+
+
+class PrintJobReprintOptionResponse(BaseModel):
+    id: UUID
+    point_of_sale_id: int
+    point_of_sale_name: str
+    template_code: str | None
+    card_count: int
+    created_at: datetime
+    card_ids: list[UUID]
+    print_options: dict

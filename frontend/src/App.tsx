@@ -437,6 +437,17 @@ type PrintJobHistory = {
   cards: { card_id: string; serial_number: string; username: string; is_free: boolean }[];
 };
 
+type PrintJobReprintOption = {
+  id: string;
+  point_of_sale_id: number;
+  point_of_sale_name: string;
+  template_code: string | null;
+  card_count: number;
+  created_at: string;
+  card_ids: string[];
+  print_options: PrintOptions;
+};
+
 type CardPrintSelectionResolveResponse = {
   total_requested: number;
   matched_count: number;
@@ -452,7 +463,7 @@ type PrintJobResult = {
   total_amount: number;
   is_reprint: boolean;
   print_options: PrintOptions;
-  items: { card_id: string; serial_number: string; username: string; password: string; is_free: boolean; price_snapshot: number; plan_name: string; data_limit_bytes: number | null; session_time_limit_seconds: number | null; validity_period_seconds: number | null }[];
+  items: { card_id: string; serial_number: string; username: string; password: string | null; is_free: boolean; price_snapshot: number; plan_name: string; data_limit_bytes: number | null; session_time_limit_seconds: number | null; validity_period_seconds: number | null }[];
 };
 
 async function apiRequest<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
@@ -563,12 +574,12 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     // Credential disclosure is never implied by a broad manage permission.
     return false;
   };
-  const [page, setPage] = useState<"overview" | "plans" | "card-create" | "card-delete" | "cards" | "pos" | "printing-history" | "printing-create" | "pos-management" | "finance-entry" | "batches" | "routers" | "reports" | "templates" | "admins" | "audit" | "settings">("overview");
+  const [page, setPage] = useState<"overview" | "plans" | "card-create" | "card-delete" | "cards" | "pos" | "printing-history" | "printing-reprint" | "printing-create" | "pos-management" | "finance-entry" | "batches" | "routers" | "reports" | "templates" | "admins" | "audit" | "settings">("overview");
   const [openNavGroup, setOpenNavGroup] = useState<"system" | "cards" | "printing" | null>(null);
   useEffect(() => {
     if (["card-create", "card-delete", "cards", "batches", "templates"].includes(page)) setOpenNavGroup("cards");
     else if (["plans", "routers", "reports", "finance-entry"].includes(page)) setOpenNavGroup("system");
-    else if (page === "pos" || page === "printing-history" || page === "printing-create") setOpenNavGroup("printing");
+    else if (page === "pos" || page === "printing-history" || page === "printing-reprint" || page === "printing-create") setOpenNavGroup("printing");
   }, [page]);
   const [systemStatus, setSystemStatus] = useState<{ api: string; database: string; version: string; checkedAt: string } | null>(null);
   const [systemStatusLoading, setSystemStatusLoading] = useState(false);
@@ -710,6 +721,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   const [reportTo, setReportTo] = useState(() => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10));
   const [accountDraft, setAccountDraft] = useState({ amount: "", entryType: "payment", direction: "credit" as "debit" | "credit", description: "", reference: "" });
   const [printHistory, setPrintHistory] = useState<PrintJobHistory[]>([]);
+  const [reprintOptions, setReprintOptions] = useState<PrintJobReprintOption[]>([]);
   const [printingPointOptions, setPrintingPointOptions] = useState<OperationPointOption[]>([]);
   const [printingTemplateOptions, setPrintingTemplateOptions] = useState<CardTemplate[]>([]);
   const [printIdentifiers, setPrintIdentifiers] = useState("");
@@ -1736,6 +1748,11 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     setPrintHistory(result);
   }
 
+  async function loadReprintOptions() {
+    const result = await apiRequest<PrintJobReprintOption[]>(token, "/api/v1/print-jobs/reprint-options?limit=100");
+    setReprintOptions(result);
+  }
+
   async function loadPointsOfSale() {
     const result = await apiRequest<PointOfSale[]>(token, "/api/v1/points-of-sale?include_inactive=true");
     setPoints(result);
@@ -1887,17 +1904,18 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     }
   }
 
-  async function reprintJob(job: PrintJobHistory) {
+  async function reprintJob(job: PrintJobHistory | PrintJobReprintOption) {
     if (!can("printing.reprint")) { setError("ليست لديك صلاحية إعادة الطباعة."); return; }
-    if (!selectedPosId) return;
+    const targetPointId = String(job.point_of_sale_id);
+    const cardIds = "card_ids" in job ? job.card_ids : job.cards.map((card) => card.card_id);
     setBusy(true); setError(""); setNotice("");
     try {
       const result = await apiRequest<PrintJobResult>(token, "/api/v1/print-jobs", {
         method: "POST",
         body: JSON.stringify({
           idempotency_key: `reprint-${crypto.randomUUID()}`,
-          point_of_sale_id: Number(selectedPosId),
-          card_ids: job.cards.map((card) => card.card_id),
+          point_of_sale_id: job.point_of_sale_id,
+          card_ids: cardIds,
           template_code: job.template_code ?? "classic-green",
           is_reprint: true,
           print_options: {
@@ -1907,9 +1925,14 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         }),
       });
       setPrintTemplate(job.template_code ?? "classic-green");
-      setPrintOptions(Object.assign({ show_username: true, show_password: true, show_serial_number: true, show_plan: true, show_price: true, show_limits: true, sequential: false }, job.print_options));
+      setPrintOptions(Object.assign(
+        { show_username: true, show_password: true, show_serial_number: true, show_plan: true, show_price: true, show_limits: true, sequential: false },
+        job.print_options,
+        { show_password: can("printing.credentials") && Boolean(job.print_options.show_password) },
+      ));
       setPrintPreviewCards(result.items);
-      await loadPrintHistory(selectedPosId);
+      if (page === "printing-reprint" || !can("printing.view")) await loadReprintOptions();
+      else await loadPrintHistory(targetPointId);
       setNotice(`تم تسجيل إعادة طباعة ${result.card_count} كرت دون إضافة قيمة تجارية جديدة.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذرت إعادة الطباعة");
@@ -2037,6 +2060,10 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     if (page === "printing-history" && can("printing.view")) {
       setError("");
       loadAllPrintHistory().catch((err) => setError(err instanceof Error ? err.message : "تعذر تحميل سجل الطباعة"));
+    }
+    if (page === "printing-reprint" && can("printing.reprint")) {
+      setError("");
+      loadReprintOptions().catch((err) => setError(err instanceof Error ? err.message : "تعذر تحميل العمليات المؤهلة لإعادة الطباعة"));
     }
     if (page === "audit" && can("audit.view")) {
       setError("");
@@ -3321,6 +3348,66 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     );
   }
 
+
+  function renderPrintingReprint() {
+    return (
+      <section className="pos-management-page">
+        <div className="section-heading compact-heading">
+          <div>
+            <span className="eyebrow">صلاحية إعادة الطباعة فقط</span>
+            <h2>عمليات الطباعة الأصلية المؤهلة</h2>
+            <p>تظهر العمليات الأصلية لنقاط البيع المرتبطة بحسابك فقط. لا تُعرض أسماء المستخدمين أو كلمات المرور في هذه القائمة.</p>
+          </div>
+          <div className="form-actions">
+            <span className="count-tag">{reprintOptions.length} عملية</span>
+            <button type="button" className="secondary-button" disabled={busy} onClick={() => loadReprintOptions().catch((err) => setError(err instanceof Error ? err.message : "تعذر تحديث قائمة إعادة الطباعة"))}>تحديث</button>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>التاريخ</th><th>نقطة البيع</th><th>القالب</th><th>عدد الكروت</th><th>الإجراء</th></tr></thead>
+            <tbody>{reprintOptions.map((job) => (
+              <tr key={job.id}>
+                <td>{new Date(job.created_at).toLocaleString("ar")}</td>
+                <td>{job.point_of_sale_name} · #{job.point_of_sale_id}</td>
+                <td>{job.template_code || "افتراضي"}</td>
+                <td>{job.card_count}</td>
+                <td><button type="button" className="table-action" disabled={busy} onClick={() => reprintJob(job)}>إعادة طباعة</button></td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {reprintOptions.length === 0 && <div className="empty-state">لا توجد عمليات أصلية مؤهلة لإعادة الطباعة ضمن نقاط البيع المرتبطة بحسابك.</div>}
+        </div>
+        {printPreviewCards.length > 0 && (
+          <section className="voucher-print-preview">
+            <div className="voucher-toolbar">
+              <div><strong>معاينة إعادة الطباعة</strong><span>كلمات المرور لا تظهر إلا عند امتلاك صلاحية بيانات الدخول.</span></div>
+              <div>
+                <button type="button" onClick={() => window.print()}>طباعة القسائم</button>
+                <button type="button" className="secondary-button" onClick={() => setPrintPreviewCards([])}>إغلاق المعاينة</button>
+              </div>
+            </div>
+            <div className="voucher-grid">
+              {printPreviewCards.map((card) => (
+                <article className="voucher-card" key={card.card_id}>
+                  <div className="voucher-head"><strong>الأسطورة نت</strong><span>إعادة طباعة</span></div>
+                  {printOptions.show_plan && <div className="voucher-plan"><span>الباقة</span><strong>{card.plan_name}</strong></div>}
+                  {printOptions.show_username && <div className="voucher-user"><span>اسم المستخدم</span><strong>{card.username}</strong></div>}
+                  {effectivePrintOptions.show_password && <div className="voucher-password"><span>كلمة المرور</span><strong>{card.password || "بدون كلمة مرور"}</strong></div>}
+                  {printOptions.show_limits && <div className="voucher-limits"><span>{card.data_limit_bytes == null ? "رصيد مفتوح" : (Number(card.data_limit_bytes) / (1024 ** 2)).toFixed(0) + " MB"} · {card.session_time_limit_seconds == null ? "وقت مفتوح" : (Number(card.session_time_limit_seconds) / 3600).toFixed(0) + " ساعة"} · {card.validity_period_seconds == null ? "صلاحية مفتوحة" : (Number(card.validity_period_seconds) / 86400).toFixed(0) + " يوم"}</span></div>}
+                  <div className="voucher-foot">
+                    <span>{printOptions.show_serial_number ? card.serial_number : ""}</span>
+                    <strong>{printOptions.show_price ? (card.is_free ? "مجاني" : Number(card.price_snapshot).toLocaleString("en-US") + " ريال") : ""}</strong>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+      </section>
+    );
+  }
+
   function renderPrintingHistory() {
     return (
       <section className="panel report-section">
@@ -4206,10 +4293,12 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
             </button>
             {openNavGroup === "printing" && <div className="nav-group-items">
               <button className={page === "pos" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("pos")}>الطباعة والدفعات</button>
+              {can("printing.reprint") && <button className={page === "printing-reprint" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("printing-reprint")}>إعادة الطباعة</button>}
             </div>}
           </div>}
           {can("printing.view") && !(can("cards.view") && can("pos.view") && can("templates.view")) && <button className={page === "printing-history" ? "nav-item active" : "nav-item"} onClick={() => setPage("printing-history")}>سجل الطباعة</button>}
           {can("printing.create") && !(can("cards.view") && can("pos.view") && can("templates.view")) && <button className={page === "printing-create" ? "nav-item active" : "nav-item"} onClick={() => setPage("printing-create")}>تنفيذ الطباعة</button>}
+          {can("printing.reprint") && !(can("cards.view") && can("pos.view") && can("templates.view")) && <button className={page === "printing-reprint" ? "nav-item active" : "nav-item"} onClick={() => setPage("printing-reprint")}>إعادة الطباعة</button>}
           {can("audit.view") && <button className={page === "audit" ? "nav-item active" : "nav-item"} onClick={() => setPage("audit")}>سجل عمليات النظام</button>}
           {user.roles.includes("owner") && <button className={page === "settings" ? "nav-item active" : "nav-item"} onClick={() => setPage("settings")}>الإعدادات والصيانة</button>}
         </nav>
@@ -4217,12 +4306,12 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
       </aside>
       <section className="workspace">
         <header className="topbar">
-          <div><span className="eyebrow">مركز إدارة الشبكة</span><h1>{page === "overview" ? "لوحة التحكم" : page === "plans" ? (can("plans.view") ? "إدارة الباقات" : can("plans.create") ? "إضافة باقة" : "عمليات الباقات") : page === "cards" ? "إدارة الكروت" : page === "card-create" ? "إضافة الكروت" : page === "card-delete" ? "حذف كرت" : page === "pos" ? "الطباعة والدفعات" : page === "printing-history" ? "سجل الطباعة" : page === "printing-create" ? "تنفيذ الطباعة" : page === "pos-management" ? "إدارة نقاط البيع" : page === "batches" ? "دفعات الكروت" : page === "finance-entry" ? "تسجيل حركة مالية" : page === "reports" ? "التقارير" : page === "templates" ? "استديو تصميم الكروت" : page === "admins" ? "حسابات الإدارة والصلاحيات" : page === "audit" ? "سجل عمليات النظام" : page === "settings" ? "الإعدادات والصيانة" : "إدارة أجهزة MikroTik"}</h1></div>
+          <div><span className="eyebrow">مركز إدارة الشبكة</span><h1>{page === "overview" ? "لوحة التحكم" : page === "plans" ? (can("plans.view") ? "إدارة الباقات" : can("plans.create") ? "إضافة باقة" : "عمليات الباقات") : page === "cards" ? "إدارة الكروت" : page === "card-create" ? "إضافة الكروت" : page === "card-delete" ? "حذف كرت" : page === "pos" ? "الطباعة والدفعات" : page === "printing-history" ? "سجل الطباعة" : page === "printing-reprint" ? "إعادة الطباعة" : page === "printing-create" ? "تنفيذ الطباعة" : page === "pos-management" ? "إدارة نقاط البيع" : page === "batches" ? "دفعات الكروت" : page === "finance-entry" ? "تسجيل حركة مالية" : page === "reports" ? "التقارير" : page === "templates" ? "استديو تصميم الكروت" : page === "admins" ? "حسابات الإدارة والصلاحيات" : page === "audit" ? "سجل عمليات النظام" : page === "settings" ? "الإعدادات والصيانة" : "إدارة أجهزة MikroTik"}</h1></div>
           <div className="topbar-actions"><div className="environment"><span className="status-dot" /> بيئة التطوير</div><div className="user-chip">{user.display_name}</div><button className="logout-button" onClick={onLogout}>تسجيل الخروج</button></div>
         </header>
         {error && <div className="notice error-notice" role="alert">{error}</div>}
         {notice && <div className="notice success-notice" role="status">{notice}</div>}
-        {page === "settings" && user.roles.includes("owner") ? renderSystemSettings() : page === "audit" && can("audit.view") ? renderAuditLogs() : page === "admins" && user.roles.includes("owner") ? renderAdmins() : page === "overview" ? renderOverview() : page === "plans" && (can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete")) ? renderPlans() : page === "cards" && (can("cards.view") || (cardManagementTab === "sessions" && can("sessions.view"))) ? renderCards() : page === "card-create" && can("cards.create") ? renderCardCreate() : page === "card-delete" && can("cards.delete") ? renderCardDelete() : page === "printing-create" && can("printing.create") ? renderPrintingCreate() : page === "printing-history" && can("printing.view") ? renderPrintingHistory() : page === "pos" && (can("printing.view") || can("printing.create") || can("printing.reprint")) && can("cards.view") && can("pos.view") && can("templates.view") ? renderPos() : page === "pos-management" && (can("pos.view") || can("pos.create")) ? renderPosManagement() : page === "batches" && can("cards.view") ? renderBatches() : page === "finance-entry" && (can("finance.create") || can("finance.update") || can("finance.delete")) ? renderFinanceEntry() : page === "reports" && (can("reports.view") || can("finance.view")) ? renderReports() : page === "templates" && can("templates.view") ? renderTemplates() : page === "routers" && can("routers.view") ? renderRouters() : renderOverview()}
+        {page === "settings" && user.roles.includes("owner") ? renderSystemSettings() : page === "audit" && can("audit.view") ? renderAuditLogs() : page === "admins" && user.roles.includes("owner") ? renderAdmins() : page === "overview" ? renderOverview() : page === "plans" && (can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete")) ? renderPlans() : page === "cards" && (can("cards.view") || (cardManagementTab === "sessions" && can("sessions.view"))) ? renderCards() : page === "card-create" && can("cards.create") ? renderCardCreate() : page === "card-delete" && can("cards.delete") ? renderCardDelete() : page === "printing-create" && can("printing.create") ? renderPrintingCreate() : page === "printing-history" && can("printing.view") ? renderPrintingHistory() : page === "printing-reprint" && can("printing.reprint") ? renderPrintingReprint() : page === "pos" && (can("printing.view") || can("printing.create") || can("printing.reprint")) && can("cards.view") && can("pos.view") && can("templates.view") ? renderPos() : page === "pos-management" && (can("pos.view") || can("pos.create")) ? renderPosManagement() : page === "batches" && can("cards.view") ? renderBatches() : page === "finance-entry" && (can("finance.create") || can("finance.update") || can("finance.delete")) ? renderFinanceEntry() : page === "reports" && (can("reports.view") || can("finance.view")) ? renderReports() : page === "templates" && can("templates.view") ? renderTemplates() : page === "routers" && can("routers.view") ? renderRouters() : renderOverview()}
         <footer>© شبكة الأسطورة نت · ALOSTORA-RADIUS</footer>
       </section>
     </main>
