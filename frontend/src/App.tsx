@@ -3389,7 +3389,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
             </div>
             <div className="voucher-grid">
               {printPreviewCards.map((card) => (
-                <article className="voucher-card" key={card.card_id}>
+                <article className={`voucher-card ${printTemplate}`} key={card.card_id}>
                   <div className="voucher-head"><strong>الأسطورة نت</strong><span>إعادة طباعة</span></div>
                   {printOptions.show_plan && <div className="voucher-plan"><span>الباقة</span><strong>{card.plan_name}</strong></div>}
                   {printOptions.show_username && <div className="voucher-user"><span>اسم المستخدم</span><strong>{card.username}</strong></div>}
