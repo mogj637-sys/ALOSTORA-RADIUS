@@ -190,9 +190,9 @@ def list_print_jobs(
     response_model=list[PrintJobReprintOptionResponse],
 )
 def list_reprint_options(
+    response: Response,
     point_of_sale_id: int | None = Query(default=None, gt=0),
     limit: int = Query(default=50, ge=1, le=100),
-    response: Response = None,
     db: Session = Depends(get_db),
     user: AdminUser = Depends(require_permission("printing.reprint")),
 ):
