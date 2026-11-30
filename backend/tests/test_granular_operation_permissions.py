@@ -1090,6 +1090,11 @@ def test_printing_reprint_permission_is_separate_from_create_credentials_and_pos
                 synchronize_session=False
             )
         if plan_id is not None:
+            # A single-card creation may create an unassigned batch for its plan.
+            # Remove only that test-owned batch after its card and print records.
+            cleanup.query(CardBatch).filter(CardBatch.plan_id == plan_id).delete(
+                synchronize_session=False
+            )
             cleanup.query(Plan).filter(Plan.id == plan_id).delete(
                 synchronize_session=False
             )
