@@ -10,3 +10,12 @@ export function resolveOriginalPrintSelection(
   cards: OriginalPrintCard[],
   selectedIds: string[],
 ): { eligibleIds: string[]; rejectedCount: number };
+
+export function areAllOriginalPrintEligibleCardsSelected(
+  cards: OriginalPrintCard[],
+  selectedIds: string[],
+): boolean;
+export function getOriginalPrintPageSelection(
+  cards: OriginalPrintCard[],
+  checked: boolean,
+): string[];

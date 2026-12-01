@@ -1,6 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 import { calculateDataUsagePercent, calculateUsagePercent } from "./cardUsage.js";
-import { getOriginalPrintEligibleCards, isOriginalPrintEligible, resolveOriginalPrintSelection } from "./cardSelection.js";
+import { areAllOriginalPrintEligibleCardsSelected, getOriginalPrintEligibleCards, getOriginalPrintPageSelection, isOriginalPrintEligible, resolveOriginalPrintSelection } from "./cardSelection.js";
 
 const API_BASE = "http://localhost:8000";
 
@@ -3221,10 +3221,10 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
       <div className="card-results-strip">
         <div><strong>{cards.length.toLocaleString("ar")}</strong><span>نتيجة معروضة في هذه الصفحة</span></div>
         {user.card_visibility !== "search_any" && <div><strong>{(Math.floor(cardOffset / 200) + 1).toLocaleString("ar")}</strong><span>رقم الصفحة</span></div>}
-        {(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <div><strong>{selectedCardIds.length.toLocaleString("ar")}</strong><span>كرت محدد للطباعة</span></div>}
+        {(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <div><strong>{resolveOriginalPrintSelection(cards, selectedCardIds).eligibleIds.length.toLocaleString("ar")} / {getOriginalPrintEligibleCards(cards).length.toLocaleString("ar")}</strong><span>محدد / مؤهل للطباعة في الصفحة</span></div>}
         {busy && <span className="card-results-loading">جارٍ تحديث النتائج…</span>}
       </div>
-      <div className="table-wrap card-management-table-wrap"><table className="card-management-table"><thead><tr>{(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <th>تحديد</th>}<th>الرقم التسلسلي</th><th>اسم المستخدم</th><th>نوع الدخول</th><th>الباقة</th><th>الحالة</th><th>أول استخدام</th><th>تاريخ الانتهاء</th><th>وقت الجلسات المستخدم / المتبقي</th><th>الوقت المتبقي للصلاحية</th><th>الجلسات النشطة / المنتهية</th><th>آخر اتصال / تحديث الجلسة</th><th>الاستهلاك (رفع / تنزيل)</th><th>البيانات المستهلكة / المتبقية</th><th>حد التزامن المسموح</th><th>السرعة</th><th>مجاني</th>{can("sessions.view") && <th>الجلسات</th>}{(can("cards.update") || can("cards.delete")) && <th>الإجراءات</th>}</tr></thead><tbody>
+      <div className="table-wrap card-management-table-wrap"><table className="card-management-table"><thead><tr>{(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <th><label><input type="checkbox" aria-label="تحديد كل الكروت المؤهلة للطباعة في الصفحة الحالية" checked={areAllOriginalPrintEligibleCardsSelected(cards, selectedCardIds)} disabled={getOriginalPrintEligibleCards(cards).length === 0} onChange={(event) => setSelectedCardIds(getOriginalPrintPageSelection(cards, event.target.checked))} /> تحديد الكل</label></th>}<th>الرقم التسلسلي</th><th>اسم المستخدم</th><th>نوع الدخول</th><th>الباقة</th><th>الحالة</th><th>أول استخدام</th><th>تاريخ الانتهاء</th><th>وقت الجلسات المستخدم / المتبقي</th><th>الوقت المتبقي للصلاحية</th><th>الجلسات النشطة / المنتهية</th><th>آخر اتصال / تحديث الجلسة</th><th>الاستهلاك (رفع / تنزيل)</th><th>البيانات المستهلكة / المتبقية</th><th>حد التزامن المسموح</th><th>السرعة</th><th>مجاني</th>{can("sessions.view") && <th>الجلسات</th>}{(can("cards.update") || can("cards.delete")) && <th>الإجراءات</th>}</tr></thead><tbody>
         {cards.map((card) => {
           const snapshot = card.plan_snapshot ?? {};
           const remaining = typeof card.remaining_time_seconds === "number" ? card.remaining_time_seconds : null;

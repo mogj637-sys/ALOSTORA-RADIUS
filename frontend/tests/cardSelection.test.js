@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  areAllOriginalPrintEligibleCardsSelected,
   getOriginalPrintEligibleCards,
+  getOriginalPrintPageSelection,
   isOriginalPrintEligible,
   resolveOriginalPrintSelection,
 } from "../src/cardSelection.js";
@@ -45,4 +47,23 @@ test("an empty selection cannot resolve to printable cards", () => {
     eligibleIds: [],
     rejectedCount: 0,
   });
+});
+
+const pageWithMultipleEligibleCards = [
+  cards[0],
+  { id: "ready-2", status: "generated", assigned_pos_id: null },
+  cards[1],
+  cards[3],
+];
+
+test("select-all returns only eligible cards from the current page and clears them together", () => {
+  assert.deepEqual(getOriginalPrintPageSelection(pageWithMultipleEligibleCards, true), ["ready", "ready-2"]);
+  assert.deepEqual(getOriginalPrintPageSelection(pageWithMultipleEligibleCards, false), []);
+});
+
+test("page select-all is checked only when every eligible card is selected without stale IDs", () => {
+  assert.equal(areAllOriginalPrintEligibleCardsSelected(pageWithMultipleEligibleCards, ["ready", "ready-2"]), true);
+  assert.equal(areAllOriginalPrintEligibleCardsSelected(pageWithMultipleEligibleCards, ["ready"]), false);
+  assert.equal(areAllOriginalPrintEligibleCardsSelected(pageWithMultipleEligibleCards, ["ready", "ready-2", "missing"]), false);
+  assert.equal(areAllOriginalPrintEligibleCardsSelected(cards.slice(1), []), false);
 });

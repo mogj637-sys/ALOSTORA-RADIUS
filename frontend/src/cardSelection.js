@@ -21,3 +21,23 @@ export function resolveOriginalPrintSelection(cards, selectedIds) {
     rejectedCount: requestedIds.length - eligibleCards.length,
   };
 }
+
+/**
+ * True only when every eligible card on the current page, and no stale ID,
+ * is present in the current selection.
+ */
+export function areAllOriginalPrintEligibleCardsSelected(cards, selectedIds) {
+  const eligibleIds = getOriginalPrintEligibleCards(cards).map((card) => card.id);
+  if (eligibleIds.length === 0 || selectedIds.length !== eligibleIds.length) return false;
+
+  const selected = new Set(selectedIds);
+  return selected.size === eligibleIds.length && eligibleIds.every((id) => selected.has(id));
+}
+
+/**
+ * Builds a page-scoped select-all result. Clearing the page checkbox clears
+ * the page selection; selecting it never includes assigned or ineligible cards.
+ */
+export function getOriginalPrintPageSelection(cards, checked) {
+  return checked ? getOriginalPrintEligibleCards(cards).map((card) => card.id) : [];
+}
