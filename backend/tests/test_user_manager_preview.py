@@ -294,3 +294,17 @@ def test_preview_redacts_compact_password_hash_alias():
     assert result["credential_mode"] is None
     assert result["credential_state"] == "verifier_unverified"
     assert "sensitive-verifier" not in repr(result)
+
+
+
+def test_preview_redacts_compact_pwd_hash_alias():
+    result = build_user_manager_preview([{
+        "external_id": "*19",
+        "username": "pwd-hashed-card",
+        "pwd_hash": "sensitive-pwd-verifier",
+    }])[0]
+
+    assert "pwd_hash" not in result["safe_snapshot"]
+    assert result["credential_mode"] is None
+    assert result["credential_state"] == "verifier_unverified"
+    assert "sensitive-pwd-verifier" not in repr(result)
