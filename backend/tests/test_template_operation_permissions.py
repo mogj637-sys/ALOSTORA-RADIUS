@@ -70,6 +70,14 @@ def test_template_operations_are_independent_from_template_and_plan_views(owner_
     )
     assert plan.status_code == 201, plan.text
     plan_id = plan.json()["id"]
+    defaults_db = SessionLocal()
+    original_default_ids = [
+        row[0]
+        for row in defaults_db.query(CardTemplate.id)
+        .filter(CardTemplate.is_default.is_(True))
+        .all()
+    ]
+    defaults_db.close()
 
     try:
         for permissions in (["templates.create"], ["templates.update"], ["templates.delete"], ["templates.view"]):
@@ -183,5 +191,10 @@ def test_template_operations_are_independent_from_template_and_plan_views(owner_
             db.query(CardTemplate).filter(CardTemplate.id == template_id).delete(synchronize_session=False)
         if plan_id is not None:
             db.query(Plan).filter(Plan.id == plan_id).delete(synchronize_session=False)
+        for item in db.query(CardTemplate).filter(CardTemplate.is_default.is_(True)).all():
+            item.is_default = False
+        if original_default_ids:
+            for item in db.query(CardTemplate).filter(CardTemplate.id.in_(original_default_ids)).all():
+                item.is_default = True
         db.commit()
         db.close()
