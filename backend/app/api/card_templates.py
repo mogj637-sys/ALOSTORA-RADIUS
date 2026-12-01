@@ -1,6 +1,8 @@
 from decimal import Decimal
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -10,7 +12,13 @@ from app.models.auth import AdminUser
 from app.models.core import CardBatch, CardTemplate, Plan, PrintJob
 from app.services.audit import record_audit
 from app.services.permissions import has_permission
-from app.schemas.card_templates import CardTemplateCreate, CardTemplateUpdate, CardTemplateResponse
+from app.schemas.card_templates import (
+    CardTemplateCreate,
+    CardTemplateOperationOption,
+    CardTemplateUpdate,
+    CardTemplateResponse,
+    TemplatePlanOption,
+)
 
 router = APIRouter(prefix="/api/v1/card-templates", tags=["card-templates"])
 
@@ -25,9 +33,63 @@ def list_printing_template_options(
     return db.query(CardTemplate).order_by(CardTemplate.is_default.desc(), CardTemplate.id.asc()).all()
 
 
+@router.get("/creation-options", response_model=list[TemplatePlanOption])
+def list_template_creation_options(
+    db: Session = Depends(get_db),
+    user: AdminUser = Depends(get_current_user),
+):
+    if not (
+        has_permission(user, "templates.create")
+        or has_permission(user, "templates.update")
+    ):
+        raise HTTPException(status_code=403, detail="تتطلب خيارات ربط القوالب صلاحية إنشاء القوالب أو تعديلها")
+    return (
+        db.query(Plan)
+        .filter(Plan.is_active.is_(True))
+        .order_by(Plan.name.asc(), Plan.id.asc())
+        .all()
+    )
+
+
+@router.get("/operation-options", response_model=list[CardTemplateOperationOption])
+def list_template_operation_options(
+    operation: Literal["update", "delete"] = Query(...),
+    q: str = Query(..., min_length=2, max_length=80),
+    db: Session = Depends(get_db),
+    user: AdminUser = Depends(get_current_user),
+):
+    permission = f"templates.{operation}"
+    if not has_permission(user, permission):
+        raise HTTPException(status_code=403, detail=f"تتطلب هذه العملية الصلاحية {permission}")
+    search = q.strip()
+    if len(search) < 2:
+        raise HTTPException(status_code=422, detail="اكتب حرفين على الأقل للبحث عن قالب")
+    pattern = f"%{search}%"
+    return (
+        db.query(CardTemplate)
+        .filter(or_(CardTemplate.code.ilike(pattern), CardTemplate.name.ilike(pattern)))
+        .order_by(CardTemplate.id.desc())
+        .limit(20)
+        .all()
+    )
+
+
 @router.get("", response_model=list[CardTemplateResponse], dependencies=[Depends(require_permission("templates.view"))])
 def list_templates(db: Session = Depends(get_db)):
     return db.query(CardTemplate).order_by(CardTemplate.is_default.desc(), CardTemplate.id.asc()).all()
+
+
+@router.get(
+    "/{template_id}/edit",
+    response_model=CardTemplateResponse,
+    dependencies=[Depends(require_permission("templates.update"))],
+)
+def get_template_for_edit(template_id: int, db: Session = Depends(get_db)):
+    item = db.get(CardTemplate, template_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="القالب غير موجود")
+    return item
+
 
 @router.post("", response_model=CardTemplateResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permission("templates.create"))])
 def create_template(payload: CardTemplateCreate, db: Session = Depends(get_db), user: AdminUser = Depends(require_permission("templates.create"))):

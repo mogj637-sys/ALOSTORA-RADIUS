@@ -29,3 +29,25 @@ class CardTemplateResponse(CardTemplateBase):
     id: int
     plan_id: int | None
     is_default: bool
+
+
+
+class CardTemplateOperationOption(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    code: str
+    name: str
+    is_default: bool
+
+
+class TemplatePlanOption(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    code: str
+    name: str
+    price: Decimal
+    data_limit_bytes: int | None
+    session_time_limit_seconds: int | None
+    validity_period_seconds: int | None

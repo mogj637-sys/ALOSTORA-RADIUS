@@ -49,6 +49,8 @@ type Plan = {
 type PlanOperationOption = Pick<Plan, "id" | "code" | "name" | "is_active">;
 
 type CardTemplate = { id: number; code: string; name: string; width_mm: number; height_mm: number; background_color: string; text_color: string; layout: Record<string, unknown>; plan_id: number | null; is_default: boolean; };
+type CardTemplateOperationOption = Pick<CardTemplate, "id" | "code" | "name" | "is_default">;
+type TemplatePlanOption = Pick<Plan, "id" | "code" | "name" | "price" | "data_limit_bytes" | "session_time_limit_seconds" | "validity_period_seconds">;
 
 type Card = {
   id: string;
@@ -670,6 +672,11 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [cardBatchFilter, setCardBatchFilter] = useState("");
   const [cardTemplates, setCardTemplates] = useState<CardTemplate[]>([]);
+  const [templatePlanOptions, setTemplatePlanOptions] = useState<TemplatePlanOption[]>([]);
+  const [templateOperationQuery, setTemplateOperationQuery] = useState("");
+  const [templateOperationOptions, setTemplateOperationOptions] = useState<CardTemplateOperationOption[]>([]);
+  const [templateOperationSearched, setTemplateOperationSearched] = useState(false);
+  const [templateOperationLoading, setTemplateOperationLoading] = useState(false);
   const [cardCreationOptions, setCardCreationOptions] = useState<CardCreationOptions>({ plans: [], templates: [] });
   const [cardCreationPoints, setCardCreationPoints] = useState<OperationPointOption[]>([]);
   const [cardDeleteIdentifier, setCardDeleteIdentifier] = useState("");
@@ -1380,6 +1387,73 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر حذف الراوتر");
     } finally { setBusy(false); }
+  }
+
+  async function loadTemplatePlanOptions() {
+    const result = await apiRequest<TemplatePlanOption[]>(token, "/api/v1/card-templates/creation-options");
+    setTemplatePlanOptions(result);
+  }
+
+  async function loadTemplateOperationOptions(query = templateOperationQuery) {
+    const normalized = query.trim();
+    if (normalized.length < 2) {
+      setTemplateOperationOptions([]);
+      setTemplateOperationSearched(false);
+      setError("اكتب حرفين على الأقل للبحث عن قالب.");
+      return;
+    }
+    const operation = can("templates.update") ? "update" : "delete";
+    setTemplateOperationLoading(true);
+    setError("");
+    try {
+      const items = await apiRequest<CardTemplateOperationOption[]>(
+        token,
+        "/api/v1/card-templates/operation-options?operation=" + operation + "&q=" + encodeURIComponent(normalized),
+      );
+      setTemplateOperationOptions(items);
+      setTemplateOperationSearched(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر البحث عن القوالب");
+    } finally {
+      setTemplateOperationLoading(false);
+    }
+  }
+
+  async function refreshTemplateOperationsAfterMutation() {
+    if (can("templates.view")) {
+      await loadCardTemplates();
+    } else if (templateOperationQuery.trim().length >= 2) {
+      await loadTemplateOperationOptions(templateOperationQuery);
+    }
+  }
+
+  async function openTemplateForEdit(templateId: number) {
+    if (!can("templates.update")) {
+      setError("ليست لديك صلاحية تعديل القوالب.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const item = await apiRequest<CardTemplate>(token, `/api/v1/card-templates/${templateId}/edit`);
+      await loadTemplatePlanOptions();
+      setEditingTemplateId(item.id);
+      setTemplateDraft({
+        code: item.code,
+        name: item.name,
+        width_mm: String(item.width_mm),
+        height_mm: String(item.height_mm),
+        background_color: item.background_color,
+        text_color: item.text_color,
+        plan_id: item.plan_id ? String(item.plan_id) : "",
+      });
+      setTemplateLayoutDraft({ ...DEFAULT_TEMPLATE_LAYOUT, ...item.layout } as Record<string, string | boolean>);
+      setNotice("تم تحميل القالب المحدد للتعديل.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر تحميل القالب للتعديل");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function loadCardTemplates() {
@@ -2098,6 +2172,9 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     if ((page === "pos" || page === "templates") && can("templates.view")) {
       loadCardTemplates().catch((err) => setError(err instanceof Error ? err.message : "تعذر تحميل قوالب الطباعة"));
     }
+    if (page === "templates" && (can("templates.create") || can("templates.update"))) {
+      loadTemplatePlanOptions().catch((err) => setError(err instanceof Error ? err.message : "تعذر تحميل خيارات ربط القوالب"));
+    }
     if (page === "templates") setError("");
     if (page === "batches" && can("cards.view")) {
       setError("");
@@ -2736,16 +2813,21 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
       const payload = { ...templateDraft, width_mm: Number(templateDraft.width_mm), height_mm: Number(templateDraft.height_mm), plan_id: Number(templateDraft.plan_id), layout: templateLayoutDraft };
       if (editingTemplateId) await apiRequest<CardTemplate>(token, `/api/v1/card-templates/${editingTemplateId}`, { method: "PATCH", body: JSON.stringify({ name: payload.name, width_mm: payload.width_mm, height_mm: payload.height_mm, background_color: payload.background_color, text_color: payload.text_color, plan_id: Number(payload.plan_id), layout: payload.layout }) });
       else await apiRequest<CardTemplate>(token, "/api/v1/card-templates", { method: "POST", body: JSON.stringify(payload) });
-      await loadCardTemplates(); setEditingTemplateId(null); setTemplateDraft({ code: "", name: "", width_mm: "90", height_mm: "50", background_color: "#e9f6ef", text_color: "#174c37", plan_id: "" }); setTemplateLayoutDraft({ ...DEFAULT_TEMPLATE_LAYOUT }); setNotice("تم حفظ القالب.");
+      if (can("templates.view")) await loadCardTemplates();
+      else if (templateOperationQuery.trim().length >= 2) await loadTemplateOperationOptions(templateOperationQuery);
+      setEditingTemplateId(null); setTemplateDraft({ code: "", name: "", width_mm: "90", height_mm: "50", background_color: "#e9f6ef", text_color: "#174c37", plan_id: "" }); setTemplateLayoutDraft({ ...DEFAULT_TEMPLATE_LAYOUT }); setNotice("تم حفظ القالب.");
     } catch (err) { setError(err instanceof Error ? err.message : "تعذر حفظ القالب"); } finally { setBusy(false); }
   }
 
-  async function deleteCardTemplate(template: CardTemplate) {
+  async function deleteCardTemplate(template: Pick<CardTemplate, "id" | "name" | "is_default">) {
     if (!can("templates.delete")) { setError("ليست لديك صلاحية حذف القوالب."); return; }
     if (template.is_default || !window.confirm(`حذف القالب ${template.name}؟`)) return;
     setBusy(true); setError("");
-    try { await apiRequest<void>(token, `/api/v1/card-templates/${template.id}`, { method: "DELETE" }); await loadCardTemplates(); setNotice("تم حذف القالب."); }
-    catch (err) { setError(err instanceof Error ? err.message : "تعذر حذف القالب"); } finally { setBusy(false); }
+    try {
+      await apiRequest<void>(token, `/api/v1/card-templates/${template.id}`, { method: "DELETE" });
+      await refreshTemplateOperationsAfterMutation();
+      setNotice("تم حذف القالب.");
+    } catch (err) { setError(err instanceof Error ? err.message : "تعذر حذف القالب"); } finally { setBusy(false); }
   }
 
   function renderTemplates() {
@@ -2754,7 +2836,8 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
       linked: cardTemplates.filter((item) => item.plan_id !== null && plans.some((plan) => plan.id === item.plan_id && plan.is_active)).length,
       inactiveLinks: cardTemplates.filter((item) => item.plan_id !== null && !plans.some((plan) => plan.id === item.plan_id && plan.is_active)).length,
     };
-    const previewPlan = plans.find((plan) => String(plan.id) === templateDraft.plan_id);
+    const availableTemplatePlans = templatePlanOptions.length ? templatePlanOptions : plans.filter((plan) => plan.is_active);
+    const previewPlan = availableTemplatePlans.find((plan) => String(plan.id) === templateDraft.plan_id);
     const previewPosition = (xKey: string, yKey: string) => ({
       position: "absolute" as const,
       left: String(templateLayoutDraft[xKey] ?? "50") + "%",
@@ -2787,15 +2870,32 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
       <section className="template-studio">
         <div className="section-heading template-studio-heading">
           <div><span className="eyebrow">استديو التصميم والطباعة</span><h2>تصاميم الكروت</h2><p>أنشئ قوالب متعددة، اربط كل قالب بباقة، وشاهد شكل الكرت مباشرة قبل الحفظ والطباعة.</p></div>
-          <span className="count-tag">{cardTemplates.length.toLocaleString("ar")} قالب محفوظ</span>
+          {can("templates.view") && <span className="count-tag">{cardTemplates.length.toLocaleString("ar")} قالب محفوظ</span>}
         </div>
 
-        <div className="template-summary-grid" aria-label="ملخص تصاميم الكروت">
+        {can("templates.view") && <div className="template-summary-grid" aria-label="ملخص تصاميم الكروت">
           <article className="template-summary-card"><span>إجمالي القوالب</span><strong>{cardTemplates.length.toLocaleString("ar")}</strong><small>تصميم محفوظ في المكتبة</small></article>
           <article className="template-summary-card"><span>القوالب الافتراضية</span><strong>{templateSummary.defaults.toLocaleString("ar")}</strong><small>قالب محدد كافتراضي</small></article>
           <article className="template-summary-card"><span>مرتبطة بباقات مفعّلة</span><strong>{templateSummary.linked.toLocaleString("ar")}</strong><small>جاهزة للاستخدام في إنشاء الكروت</small></article>
           <article className="template-summary-card"><span>روابط تحتاج مراجعة</span><strong>{templateSummary.inactiveLinks.toLocaleString("ar")}</strong><small>مرتبطة بباقة غير مفعّلة أو غير متاحة</small></article>
-        </div>
+        </div>}
+        {!can("templates.view") && (can("templates.update") || can("templates.delete")) && <div className="panel template-operation-panel">
+          <div className="section-heading"><div><h3>عمليات القوالب</h3><p>ابحث عن قالب محدد دون استعراض مكتبة التصاميم كاملة.</p></div></div>
+          <div className="form-actions">
+            <input value={templateOperationQuery} onChange={(e) => setTemplateOperationQuery(e.target.value)} minLength={2} maxLength={80} placeholder="رمز القالب أو اسمه" />
+            <button type="button" disabled={templateOperationLoading || templateOperationQuery.trim().length < 2} onClick={() => loadTemplateOperationOptions()}>{templateOperationLoading ? "جارٍ البحث..." : "بحث"}</button>
+          </div>
+          {templateOperationSearched && <div className="template-gallery">
+            {templateOperationOptions.map((item) => <article className="panel template-item" key={item.id}>
+              <h3>{item.name}</h3><small>{item.code} · {item.is_default ? "قالب افتراضي" : "قالب عادي"}</small>
+              <div className="form-actions">
+                {can("templates.update") && <button type="button" className="table-action" disabled={busy} onClick={() => openTemplateForEdit(item.id)}>تعديل</button>}
+                {can("templates.delete") && <button type="button" className="table-action danger-action" disabled={busy || item.is_default} onClick={() => deleteCardTemplate(item)}>حذف</button>}
+              </div>
+            </article>)}
+            {templateOperationOptions.length === 0 && <div className="empty-state">لا توجد قوالب مطابقة للبحث.</div>}
+          </div>}
+        </div>}
         <div className="template-studio-grid">
           {(can("templates.create") || (editingTemplateId !== null && can("templates.update"))) && (
 <form className="panel template-editor-panel" onSubmit={saveCardTemplate}>
@@ -2804,7 +2904,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
             <div className="template-editor-section"><div className="plan-section-title"><span>01</span><div><h3>البيانات وربط الباقة</h3><p>اختر الباقة التي سيحملها هذا القالب تلقائياً</p></div></div><div className="form-grid">
               <label>رمز القالب<input value={templateDraft.code} onChange={(e) => setTemplateDraft({ ...templateDraft, code: e.target.value })} disabled={!!editingTemplateId} required pattern="[A-Za-z0-9_-]+" /></label>
               <label>اسم القالب<input value={templateDraft.name} onChange={(e) => setTemplateDraft({ ...templateDraft, name: e.target.value })} required minLength={2} placeholder="مثال: قالب الباقة الاقتصادية" /></label>
-              <label className="template-plan-select">الباقة المرتبطة بالقالب<select value={templateDraft.plan_id} onChange={(e) => setTemplateDraft({ ...templateDraft, plan_id: e.target.value })} required><option value="">اختر الباقة</option>{plans.filter((plan) => plan.is_active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} — {plan.code}</option>)}</select></label>
+              <label className="template-plan-select">الباقة المرتبطة بالقالب<select value={templateDraft.plan_id} onChange={(e) => setTemplateDraft({ ...templateDraft, plan_id: e.target.value })} required><option value="">اختر الباقة</option>{availableTemplatePlans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} — {plan.code}</option>)}</select></label>
             </div>{previewPlan && <div className="template-linked-plan"><strong>الباقة المرتبطة:</strong> {previewPlan.name} · {Number(previewPlan.price).toLocaleString("en-US")} ريال · {previewPlan.data_limit_bytes == null ? "رصيد مفتوح" : `${(previewPlan.data_limit_bytes / (1024 ** 2)).toFixed(0)} MB`}</div>}</div>
 
             <div className="template-editor-section"><div className="plan-section-title"><span>02</span><div><h3>أبعاد الكرت وألوانه</h3><p>تظهر التغييرات فوراً في المعاينة</p></div></div><div className="form-grid">
@@ -2835,11 +2935,11 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
               {([["اسم المستخدم","username"],["كلمة المرور","password"],["اسم الباقة","plan"],["الرصيد والوقت","limits"],["الرقم التسلسلي","serial"],["السعر","price"]] as [string,string][]).map(([label,key]) => <div className="template-position-fields" key={key}><strong>{label}</strong><label>X<input type="number" min="0" max="100" value={String(templateLayoutDraft[`${key}_x`] ?? (key === "serial" ? "8" : key === "price" ? "92" : "50"))} onChange={(e) => setTemplateLayoutDraft({ ...templateLayoutDraft, [`${key}_x`]: e.target.value })} /></label><label>Y<input type="number" min="0" max="100" value={String(templateLayoutDraft[`${key}_y`] ?? (key === "plan" ? "25" : key === "limits" ? "82" : key === "username" ? "48" : key === "password" ? "65" : "90"))} onChange={(e) => setTemplateLayoutDraft({ ...templateLayoutDraft, [`${key}_y`]: e.target.value })} /></label></div>)}
             </div></div>
 
-            <div className="form-actions template-editor-actions"><button type="submit" disabled={busy || !plans.some((plan) => plan.is_active && String(plan.id) === templateDraft.plan_id)}>{busy ? "جارٍ الحفظ..." : editingTemplateId ? "حفظ تعديلات القالب" : "حفظ القالب"}</button><button type="button" className="secondary-button" onClick={resetTemplateDraft}>قالب جديد / إلغاء</button></div>
+            <div className="form-actions template-editor-actions"><button type="submit" disabled={busy || !availableTemplatePlans.some((plan) => String(plan.id) === templateDraft.plan_id)}>{busy ? "جارٍ الحفظ..." : editingTemplateId ? "حفظ تعديلات القالب" : "حفظ القالب"}</button><button type="button" className="secondary-button" onClick={resetTemplateDraft}>قالب جديد / إلغاء</button></div>
           </form>
 )}
 
-          <aside className="template-preview-column">
+          {(can("templates.create") || (editingTemplateId !== null && can("templates.update"))) && <aside className="template-preview-column">
             <div className="panel template-live-preview">
               <div className="template-preview-heading"><div><span className="eyebrow">معاينة مباشرة</span><h3>شكل الكرت</h3></div><span className="preview-live-dot">مباشر</span></div>
               <div className="template-preview-stage">
@@ -2855,19 +2955,21 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
               <div className="template-preview-meta"><span>{templateDraft.width_mm} × {templateDraft.height_mm} مم</span><span>{templateLayoutDraft.columns} أعمدة × {templateLayoutDraft.rows} صفوف</span></div>
               <p className="field-hint">هذه معاينة توضيحية ببيانات تجريبية؛ بيانات الكروت الفعلية تظهر عند الطباعة.</p>
             </div>
-          </aside>
+          </aside>}
         </div>
 
+        {can("templates.view") && <>
         <div className="template-gallery-heading"><div><span className="eyebrow">مكتبة التصاميم</span><h3>القوالب المحفوظة</h3><p>يمكنك فتح أي قالب للتعديل أو تعيينه قالباً افتراضياً.</p></div><span className="count-tag">{cardTemplates.length} قالب</span></div>
         <div className="template-gallery">{cardTemplates.map((item) => {
           const savedLayout = { ...DEFAULT_TEMPLATE_LAYOUT, ...item.layout } as Record<string, string | boolean>;
           return <article className="panel template-item" key={item.id}>
-            <div className="template-sample" style={{ background: item.background_color, color: item.text_color, aspectRatio: `${item.width_mm}/${item.height_mm}`, border: savedLayout.show_border === false ? "none" : `${Number(savedLayout.border_width ?? 1)}px solid ${String(savedLayout.border_color ?? "#667085")}` }}><strong>{String(savedLayout.header_text ?? "الأسطورة نت")}</strong><span>{item.name}</span><small>{plans.find((plan) => plan.id === item.plan_id)?.name ?? "غير مرتبطة"}</small></div>
-            <h3>{item.name} {item.is_default ? "— افتراضي" : ""}</h3><small>{item.width_mm} × {item.height_mm} مم · {item.code} · الباقة: {plans.find((plan) => plan.id === item.plan_id)?.name ?? "غير مرتبطة"}</small>
+            <div className="template-sample" style={{ background: item.background_color, color: item.text_color, aspectRatio: `${item.width_mm}/${item.height_mm}`, border: savedLayout.show_border === false ? "none" : `${Number(savedLayout.border_width ?? 1)}px solid ${String(savedLayout.border_color ?? "#667085")}` }}><strong>{String(savedLayout.header_text ?? "الأسطورة نت")}</strong><span>{item.name}</span><small>{availableTemplatePlans.find((plan) => plan.id === item.plan_id)?.name ?? (item.plan_id !== null ? "الباقة مرتبطة" : "غير مرتبطة")}</small></div>
+            <h3>{item.name} {item.is_default ? "— افتراضي" : ""}</h3><small>{item.width_mm} × {item.height_mm} مم · {item.code} · الباقة: {availableTemplatePlans.find((plan) => plan.id === item.plan_id)?.name ?? (item.plan_id !== null ? "الباقة مرتبطة" : "غير مرتبطة")}</small>
             <div className="form-actions">{can("templates.update") && <><button type="button" className="table-action" onClick={() => { setEditingTemplateId(item.id); setTemplateDraft({ code: item.code, name: item.name, width_mm: String(item.width_mm), height_mm: String(item.height_mm), background_color: item.background_color, text_color: item.text_color, plan_id: item.plan_id ? String(item.plan_id) : "" }); setTemplateLayoutDraft({ ...DEFAULT_TEMPLATE_LAYOUT, ...item.layout } as Record<string, string | boolean>); }}>تعديل</button><button type="button" className="table-action" disabled={busy || item.is_default} onClick={() => apiRequest<CardTemplate>(token, `/api/v1/card-templates/${item.id}`, { method: "PATCH", body: JSON.stringify({ is_default: true }) }).then(() => loadCardTemplates()).then(() => setNotice("تم تعيين القالب الافتراضي.")).catch((err) => setError(err instanceof Error ? err.message : "تعذر تعيين القالب الافتراضي"))}>جعله افتراضياً</button></>}{can("templates.delete") && <button type="button" className="table-action danger-action" disabled={busy || item.is_default} onClick={() => deleteCardTemplate(item)}>حذف</button>}</div>
           </article>;
         })}</div>
         {cardTemplates.length === 0 && <div className="empty-state">لا توجد قوالب محفوظة بعد. أنشئ أول قالب من المحرر.</div>}
+        </>}
       </section>
     );
   }
@@ -4274,7 +4376,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
               {(can("finance.create") || can("finance.update") || can("finance.delete")) && <button className={page === "finance-entry" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("finance-entry")}>العمليات المالية</button>}
             </div>}
           </div>}
-          {(can("cards.create") || can("cards.view") || can("cards.delete") || can("templates.view")) && <div className="nav-group">
+          {(can("cards.create") || can("cards.view") || can("cards.delete") || can("templates.view") || can("templates.create") || can("templates.update") || can("templates.delete")) && <div className="nav-group">
             <button type="button" className={openNavGroup === "cards" ? "nav-group-toggle expanded" : "nav-group-toggle"} aria-expanded={openNavGroup === "cards"} onClick={() => setOpenNavGroup((current) => current === "cards" ? null : "cards")}>
               <span>إدارة الكروت</span><span className="nav-chevron" aria-hidden="true">⌄</span>
             </button>
@@ -4283,7 +4385,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
               {can("cards.view") && <button className={page === "cards" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("cards")}>إدارة الكروت</button>}
               {can("cards.delete") && <button className={page === "card-delete" ? "nav-sub active" : "nav-sub"} onClick={() => { setCardDeleteCandidate(null); setCardDeleteIdentifier(""); setPage("card-delete"); }}>حذف كرت</button>}
               {can("cards.view") && user.card_visibility !== "search_any" && <button className={page === "batches" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("batches")}>دفعات الكروت</button>}
-              {can("templates.view") && <button className={page === "templates" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("templates")}>تصاميم الكروت</button>}
+              {(can("templates.view") || can("templates.create") || can("templates.update") || can("templates.delete")) && <button className={page === "templates" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("templates")}>{can("templates.view") ? "تصاميم الكروت" : "عمليات القوالب"}</button>}
             </div>}
           </div>}
           {(can("pos.view") || can("pos.create")) && <button className={page === "pos-management" ? "nav-item active" : "nav-item"} onClick={() => setPage("pos-management")}>نقاط البيع</button>}
@@ -4311,7 +4413,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         </header>
         {error && <div className="notice error-notice" role="alert">{error}</div>}
         {notice && <div className="notice success-notice" role="status">{notice}</div>}
-        {page === "settings" && user.roles.includes("owner") ? renderSystemSettings() : page === "audit" && can("audit.view") ? renderAuditLogs() : page === "admins" && user.roles.includes("owner") ? renderAdmins() : page === "overview" ? renderOverview() : page === "plans" && (can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete")) ? renderPlans() : page === "cards" && (can("cards.view") || (cardManagementTab === "sessions" && can("sessions.view"))) ? renderCards() : page === "card-create" && can("cards.create") ? renderCardCreate() : page === "card-delete" && can("cards.delete") ? renderCardDelete() : page === "printing-create" && can("printing.create") ? renderPrintingCreate() : page === "printing-history" && can("printing.view") ? renderPrintingHistory() : page === "printing-reprint" && can("printing.reprint") ? renderPrintingReprint() : page === "pos" && (can("printing.view") || can("printing.create") || can("printing.reprint")) && can("cards.view") && can("pos.view") && can("templates.view") ? renderPos() : page === "pos-management" && (can("pos.view") || can("pos.create")) ? renderPosManagement() : page === "batches" && can("cards.view") ? renderBatches() : page === "finance-entry" && (can("finance.create") || can("finance.update") || can("finance.delete")) ? renderFinanceEntry() : page === "reports" && (can("reports.view") || can("finance.view")) ? renderReports() : page === "templates" && can("templates.view") ? renderTemplates() : page === "routers" && can("routers.view") ? renderRouters() : renderOverview()}
+        {page === "settings" && user.roles.includes("owner") ? renderSystemSettings() : page === "audit" && can("audit.view") ? renderAuditLogs() : page === "admins" && user.roles.includes("owner") ? renderAdmins() : page === "overview" ? renderOverview() : page === "plans" && (can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete")) ? renderPlans() : page === "cards" && (can("cards.view") || (cardManagementTab === "sessions" && can("sessions.view"))) ? renderCards() : page === "card-create" && can("cards.create") ? renderCardCreate() : page === "card-delete" && can("cards.delete") ? renderCardDelete() : page === "printing-create" && can("printing.create") ? renderPrintingCreate() : page === "printing-history" && can("printing.view") ? renderPrintingHistory() : page === "printing-reprint" && can("printing.reprint") ? renderPrintingReprint() : page === "pos" && (can("printing.view") || can("printing.create") || can("printing.reprint")) && can("cards.view") && can("pos.view") && can("templates.view") ? renderPos() : page === "pos-management" && (can("pos.view") || can("pos.create")) ? renderPosManagement() : page === "batches" && can("cards.view") ? renderBatches() : page === "finance-entry" && (can("finance.create") || can("finance.update") || can("finance.delete")) ? renderFinanceEntry() : page === "reports" && (can("reports.view") || can("finance.view")) ? renderReports() : page === "templates" && (can("templates.view") || can("templates.create") || can("templates.update") || can("templates.delete")) ? renderTemplates() : page === "routers" && can("routers.view") ? renderRouters() : renderOverview()}
         <footer>© شبكة الأسطورة نت · ALOSTORA-RADIUS</footer>
       </section>
     </main>
