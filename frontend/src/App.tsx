@@ -223,6 +223,9 @@ type RouterConnectionProbe = {
   read_only: boolean;
 };
 
+type RouterOperationOption = Pick<RouterRecord, "id" | "name" | "nas_identifier" | "is_active">;
+type RouterEditRecord = Pick<RouterRecord, "id" | "name" | "nas_identifier" | "management_host" | "radius_client_address" | "api_port" | "routeros_version">;
+
 type UserManagerProbe = {
   connected: boolean;
   router_id: number;
@@ -662,6 +665,11 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   const [inspectingUser, setInspectingUser] = useState(false);
   const [routerDraft, setRouterDraft] = useState({ name: "", nasIdentifier: "", managementHost: "", radiusClientAddress: "", apiPort: "8729", apiUsername: "", apiSecret: "", radiusSecret: "", routerosVersion: "" });
   const [editingRouterId, setEditingRouterId] = useState<number | null>(null);
+  const [routerOperation, setRouterOperation] = useState<"update" | "delete">(can("routers.update") ? "update" : "delete");
+  const [routerOperationQuery, setRouterOperationQuery] = useState("");
+  const [routerOperationOptions, setRouterOperationOptions] = useState<RouterOperationOption[]>([]);
+  const [selectedRouterOperationId, setSelectedRouterOperationId] = useState("");
+  const [loadingRouterOperationOptions, setLoadingRouterOperationOptions] = useState(false);
   const [cards, setCards] = useState<Card[]>([]);
   const [cardBatches, setCardBatches] = useState<CardBatchRecord[]>([]);
   const [radiusSessions, setRadiusSessions] = useState<RadiusSessionsResponse>({ active_count: 0, active_users_count: 0, total_count: 0, items: [] });
@@ -1140,8 +1148,46 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   }
 
   async function loadRouters() {
+    if (!can("routers.view")) return;
     const result = await apiRequest<RouterRecord[]>(token, "/api/v1/routers?include_inactive=true");
     setRouters(result);
+  }
+
+  async function loadRouterOperationOptions(query = routerOperationQuery, operation = routerOperation) {
+    const normalized = query.trim();
+    if (normalized.length < 2) {
+      setRouterOperationOptions([]);
+      setSelectedRouterOperationId("");
+      setError("أدخل حرفين على الأقل للبحث عن الراوتر.");
+      return;
+    }
+    if (!can("routers." + operation)) { setError("ليست لديك صلاحية هذه العملية على الراوترات."); return; }
+    setLoadingRouterOperationOptions(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await apiRequest<RouterOperationOption[]>(token, "/api/v1/routers/operation-options?operation=" + operation + "&q=" + encodeURIComponent(normalized));
+      setRouterOperationOptions(result);
+      setSelectedRouterOperationId("");
+      if (result.length === 0) setNotice("لا توجد راوترات مطابقة لعبارة البحث.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر البحث عن الراوترات");
+    } finally {
+      setLoadingRouterOperationOptions(false);
+    }
+  }
+
+  async function refreshRouterDataAfterMutation() {
+    if (can("routers.view")) {
+      await loadRouters();
+      return;
+    }
+    if (routerOperationQuery.trim().length >= 2 && can("routers." + routerOperation)) {
+      await loadRouterOperationOptions(routerOperationQuery, routerOperation);
+      return;
+    }
+    setRouterOperationOptions([]);
+    setSelectedRouterOperationId("");
   }
 
   function resetRouterDraft() {
@@ -1149,11 +1195,26 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     setRouterDraft({ name: "", nasIdentifier: "", managementHost: "", radiusClientAddress: "", apiPort: "8729", apiUsername: "", apiSecret: "", radiusSecret: "", routerosVersion: "" });
   }
 
-  function beginEditRouter(item: RouterRecord) {
+  function beginEditRouter(item: RouterEditRecord) {
     setEditingRouterId(item.id);
     setRouterDraft({ name: item.name, nasIdentifier: item.nas_identifier, managementHost: item.management_host, radiusClientAddress: item.radius_client_address || "", apiPort: String(item.api_port), apiUsername: "", apiSecret: "", radiusSecret: "", routerosVersion: item.routeros_version || "" });
     setError("");
     setNotice("تعديل بيانات الراوتر: " + item.name);
+  }
+
+  async function loadRouterForEdit() {
+    const routerId = Number(selectedRouterOperationId);
+    if (!can("routers.update") || !routerId) { setError("اختر راوتراً صالحاً ولديك صلاحية التعديل."); return; }
+    setBusy(true);
+    setError("");
+    try {
+      const item = await apiRequest<RouterEditRecord>(token, "/api/v1/routers/" + routerId + "/edit");
+      beginEditRouter(item);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر تحميل بيانات الراوتر للتعديل");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function createRouter(event: FormEvent<HTMLFormElement>) {
@@ -1173,7 +1234,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
           }),
         });
         resetRouterDraft();
-        await loadRouters();
+        await refreshRouterDataAfterMutation();
         setNotice("تم تحديث بيانات الراوتر. لم يتم تغيير بيانات الدخول السرية.");
         return;
       }
@@ -1192,7 +1253,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         }),
       });
       resetRouterDraft();
-      await loadRouters();
+      await refreshRouterDataAfterMutation();
       setNotice("تم تسجيل الراوتر وحفظ أسراره مشفرة.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر تسجيل الراوتر");
@@ -1212,7 +1273,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         { method: "POST" },
       );
       setRouterConnectionProbe(result);
-      await loadRouters();
+      await refreshRouterDataAfterMutation();
       setNotice(`نجح اتصال RouterOS API مع ${item.name}؛ الفحص قراءة فقط.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر فحص اتصال RouterOS API");
@@ -1358,14 +1419,14 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         method: "PATCH",
         body: JSON.stringify({ is_active: !item.is_active }),
       });
-      await loadRouters();
+      await refreshRouterDataAfterMutation();
       setNotice(item.is_active ? "تم إيقاف الراوتر في سجل الإدارة." : "تم تفعيل الراوتر في سجل الإدارة.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر تغيير حالة الراوتر");
     } finally { setBusy(false); }
   }
 
-  async function deleteRouter(item: RouterRecord) {
+  async function deleteRouter(item: Pick<RouterRecord, "id" | "name" | "is_active">) {
     if (!can("routers.delete")) { setError("ليست لديك صلاحية حذف الراوترات."); return; }
     if (item.is_active) { setError("أوقف الراوتر أولاً قبل حذفه."); return; }
     if (!window.confirm(`حذف الراوتر ${item.name}؟ لا يمكن حذف راوتر مرتبط بجلسات أو سجلات محفوظة.`)) return;
@@ -1383,7 +1444,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
       }
       setRouterConnectionProbe(null);
       setUserManagerProbe(null);
-      await loadRouters();
+      await refreshRouterDataAfterMutation();
       setNotice("تم حذف الراوتر بعد التحقق من عدم ارتباطه بسجلات محفوظة.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر حذف الراوتر");
@@ -4156,6 +4217,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   }
 
   function renderRouters() {
+    const selectedRouterOperation = routerOperationOptions.find((item) => String(item.id) === selectedRouterOperationId) ?? null;
     return (
       <>
         <div className="section-heading">
@@ -4180,6 +4242,40 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
           {editingRouterId === null && !!routerDraft.apiUsername !== !!routerDraft.apiSecret && <div className="field-hint">أدخل اسم مستخدم API وكلمة مروره معاً، أو اتركهما فارغين.</div>}
         </form>
 )}
+        {!can("routers.view") && (can("routers.update") || can("routers.delete")) && (
+          <section className="panel form-grid">
+            <div className="section-heading"><div><h3>عمليات مستقلة على الراوترات</h3><p>ابحث عن الراوتر المطلوب للعملية دون فتح سجل الراوترات الكامل.</p></div></div>
+            <label>العملية
+              <select value={routerOperation} onChange={(event) => {
+                const nextOperation = event.target.value as "update" | "delete";
+                setRouterOperation(nextOperation);
+                setRouterOperationOptions([]);
+                setSelectedRouterOperationId("");
+                if (editingRouterId !== null) resetRouterDraft();
+              }}>
+                {can("routers.update") && <option value="update">تعديل راوتر</option>}
+                {can("routers.delete") && <option value="delete">حذف راوتر</option>}
+              </select>
+            </label>
+            <label>اسم الراوتر أو NAS Identifier
+              <input value={routerOperationQuery} onChange={(event) => { setRouterOperationQuery(event.target.value); setRouterOperationOptions([]); setSelectedRouterOperationId(""); }} maxLength={120} minLength={2} placeholder="أدخل حرفين على الأقل" />
+            </label>
+            <div className="form-actions"><button type="button" disabled={loadingRouterOperationOptions || routerOperationQuery.trim().length < 2} onClick={() => loadRouterOperationOptions()}>{loadingRouterOperationOptions ? "جارٍ البحث..." : "بحث عن الراوتر"}</button></div>
+            {routerOperationOptions.length > 0 && <label>نتائج البحث
+              <select value={selectedRouterOperationId} onChange={(event) => setSelectedRouterOperationId(event.target.value)}>
+                <option value="">اختر راوتراً</option>
+                {routerOperationOptions.map((item) => <option key={item.id} value={String(item.id)}>{item.name} — {item.nas_identifier} — {item.is_active ? "مفعل" : "متوقف"}</option>)}
+              </select>
+            </label>}
+            {routerOperation === "update" && selectedRouterOperation && <div className="form-actions"><button type="button" disabled={busy} onClick={loadRouterForEdit}>تحميل بيانات التعديل</button></div>}
+            {routerOperation === "delete" && selectedRouterOperation && (
+              <div className="form-actions">
+                {selectedRouterOperation.is_active && <span className="field-hint">يجب إيقاف الراوتر أولاً قبل حذفه.</span>}
+                <button type="button" className="danger-button" disabled={busy || selectedRouterOperation.is_active} onClick={() => deleteRouter(selectedRouterOperation)}>حذف الراوتر المحدد</button>
+              </div>
+            )}
+          </section>
+        )}
         {user.roles.includes("owner") && (
 <section className="panel form-grid">
           <div className="section-heading"><div><h2>فحص كرت واحد من User Manager</h2><p>بحث تشخيصي بالاسم الدقيق؛ لا ينشئ كرتاً ولا يستورده ولا يغيّر بيانات المصدر.</p></div></div>
@@ -4317,6 +4413,8 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
             <small className="field-hint">حالة المعاينة: قراءة فقط · الاستيراد: متوقف · قراءة كلمات المرور: لم تتم.</small>
           </section>
         )}
+        {can("routers.view") && (
+          <>
         <div className="router-summary-grid" aria-label="ملخص الراوترات">
           <div className="router-summary-card"><span>إجمالي الراوترات</span><strong>{routers.length.toLocaleString("ar")}</strong><small>كل الأجهزة المسجلة</small></div>
           <div className="router-summary-card"><span>أجهزة مفعّلة</span><strong>{routers.filter((router) => router.is_active).length.toLocaleString("ar")}</strong><small>حالتها مفعّلة في النظام</small></div>
@@ -4341,6 +4439,8 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
           </table>
           {routers.length === 0 && <div className="empty-state">لا توجد راوترات مسجلة. أضف أول راوتر من النموذج أعلاه.</div>}
         </div>
+          </>
+        )}
         {routerConnectionProbe && (
           <section className="panel um-probe-panel">
             <div className="section-heading">
@@ -4387,13 +4487,13 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
           <button className={page === "overview" ? "nav-item active" : "nav-item"} onClick={() => setPage("overview")}>لوحة المعلومات</button>
           {user.roles.includes("owner") && <button className={page === "admins" ? "nav-item active" : "nav-item"} onClick={() => setPage("admins")}>حسابات الإدارة والصلاحيات</button>}
 
-          {(can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete") || can("routers.view") || can("reports.view") || can("finance.view") || can("finance.create") || can("finance.update") || can("finance.delete")) && <div className="nav-group">
+          {(can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete") || (can("routers.view") || can("routers.create") || can("routers.update") || can("routers.delete")) || can("reports.view") || can("finance.view") || can("finance.create") || can("finance.update") || can("finance.delete")) && <div className="nav-group">
             <button type="button" className={openNavGroup === "system" ? "nav-group-toggle expanded" : "nav-group-toggle"} aria-expanded={openNavGroup === "system"} onClick={() => setOpenNavGroup((current) => current === "system" ? null : "system")}>
               <span>إدارة النظام</span><span className="nav-chevron" aria-hidden="true">⌄</span>
             </button>
             {openNavGroup === "system" && <div className="nav-group-items">
               {(can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete")) && <button className={page === "plans" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("plans")}>{can("plans.view") ? "إدارة الباقات" : can("plans.create") ? "إضافة باقة" : "عمليات الباقات"}</button>}
-              {can("routers.view") && <button className={page === "routers" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("routers")}>الراوترات</button>}
+              {(can("routers.view") || can("routers.create") || can("routers.update") || can("routers.delete")) && <button className={page === "routers" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("routers")}>{can("routers.view") ? "الراوترات" : "عمليات الراوترات"}</button>}
               {(can("reports.view") || can("finance.view")) && <button className={page === "reports" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("reports")}>التقارير</button>}
               {(can("finance.create") || can("finance.update") || can("finance.delete")) && <button className={page === "finance-entry" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("finance-entry")}>العمليات المالية</button>}
             </div>}
@@ -4435,7 +4535,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         </header>
         {error && <div className="notice error-notice" role="alert">{error}</div>}
         {notice && <div className="notice success-notice" role="status">{notice}</div>}
-        {page === "settings" && user.roles.includes("owner") ? renderSystemSettings() : page === "audit" && can("audit.view") ? renderAuditLogs() : page === "admins" && user.roles.includes("owner") ? renderAdmins() : page === "overview" ? renderOverview() : page === "plans" && (can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete")) ? renderPlans() : page === "cards" && (can("cards.view") || (cardManagementTab === "sessions" && can("sessions.view"))) ? renderCards() : page === "card-create" && can("cards.create") ? renderCardCreate() : page === "card-delete" && can("cards.delete") ? renderCardDelete() : page === "printing-create" && can("printing.create") ? renderPrintingCreate() : page === "printing-history" && can("printing.view") ? renderPrintingHistory() : page === "printing-reprint" && can("printing.reprint") ? renderPrintingReprint() : page === "pos" && (can("printing.view") || can("printing.create") || can("printing.reprint")) && can("cards.view") && can("pos.view") && can("templates.view") ? renderPos() : page === "pos-management" && (can("pos.view") || can("pos.create")) ? renderPosManagement() : page === "batches" && can("cards.view") ? renderBatches() : page === "finance-entry" && (can("finance.create") || can("finance.update") || can("finance.delete")) ? renderFinanceEntry() : page === "reports" && (can("reports.view") || can("finance.view")) ? renderReports() : page === "templates" && (can("templates.view") || can("templates.create") || can("templates.update") || can("templates.delete")) ? renderTemplates() : page === "routers" && can("routers.view") ? renderRouters() : renderOverview()}
+        {page === "settings" && user.roles.includes("owner") ? renderSystemSettings() : page === "audit" && can("audit.view") ? renderAuditLogs() : page === "admins" && user.roles.includes("owner") ? renderAdmins() : page === "overview" ? renderOverview() : page === "plans" && (can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete")) ? renderPlans() : page === "cards" && (can("cards.view") || (cardManagementTab === "sessions" && can("sessions.view"))) ? renderCards() : page === "card-create" && can("cards.create") ? renderCardCreate() : page === "card-delete" && can("cards.delete") ? renderCardDelete() : page === "printing-create" && can("printing.create") ? renderPrintingCreate() : page === "printing-history" && can("printing.view") ? renderPrintingHistory() : page === "printing-reprint" && can("printing.reprint") ? renderPrintingReprint() : page === "pos" && (can("printing.view") || can("printing.create") || can("printing.reprint")) && can("cards.view") && can("pos.view") && can("templates.view") ? renderPos() : page === "pos-management" && (can("pos.view") || can("pos.create")) ? renderPosManagement() : page === "batches" && can("cards.view") ? renderBatches() : page === "finance-entry" && (can("finance.create") || can("finance.update") || can("finance.delete")) ? renderFinanceEntry() : page === "reports" && (can("reports.view") || can("finance.view")) ? renderReports() : page === "templates" && (can("templates.view") || can("templates.create") || can("templates.update") || can("templates.delete")) ? renderTemplates() : page === "routers" && (can("routers.view") || can("routers.create") || can("routers.update") || can("routers.delete")) ? renderRouters() : renderOverview()}
         <footer>© شبكة الأسطورة نت · ALOSTORA-RADIUS</footer>
       </section>
     </main>
