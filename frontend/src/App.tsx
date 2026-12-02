@@ -2053,6 +2053,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         }),
       });
       setSelectedPrintCardIds([]);
+      setSelectedCardIds([]);
       setPrintTemplate(result.template_code || printTemplate);
       setPrintOptions(Object.assign({ show_username: true, show_password: true, show_serial_number: true, show_plan: true, show_price: true, show_limits: true, sequential: false }, result.print_options));
       setPrintPreviewCards(result.items);
