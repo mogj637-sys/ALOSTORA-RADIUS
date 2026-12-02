@@ -61,9 +61,22 @@ test("select-all returns only eligible cards from the current page and clears th
   assert.deepEqual(getOriginalPrintPageSelection(pageWithMultipleEligibleCards, false), []);
 });
 
-test("page select-all is checked only when every eligible card is selected without stale IDs", () => {
-  assert.equal(areAllOriginalPrintEligibleCardsSelected(pageWithMultipleEligibleCards, ["ready", "ready-2"]), true);
-  assert.equal(areAllOriginalPrintEligibleCardsSelected(pageWithMultipleEligibleCards, ["ready"]), false);
-  assert.equal(areAllOriginalPrintEligibleCardsSelected(pageWithMultipleEligibleCards, ["ready", "ready-2", "missing"]), false);
-  assert.equal(areAllOriginalPrintEligibleCardsSelected(cards.slice(1), []), false);
+test("page select-all reflects current-page cards while retaining selections from other pages", () => {
+  assert.equal(areAllOriginalPrintEligibleCardsSelected(pageWithMultipleEligibleCards, ["ready", "ready-2", "previous-page"]), true);
+  assert.equal(areAllOriginalPrintEligibleCardsSelected(pageWithMultipleEligibleCards, ["ready", "previous-page"]), false);
+  assert.equal(areAllOriginalPrintEligibleCardsSelected(cards.slice(1), ["previous-page"]), false);
+});
+
+test("selecting the current page preserves eligible selections from previous pages", () => {
+  assert.deepEqual(
+    getOriginalPrintPageSelection(pageWithMultipleEligibleCards, true, ["previous-page", "ready-2"]),
+    ["previous-page", "ready", "ready-2"],
+  );
+});
+
+test("clearing the current page removes only its IDs and preserves other page selections", () => {
+  assert.deepEqual(
+    getOriginalPrintPageSelection(pageWithMultipleEligibleCards, false, ["previous-page", "ready", "ready-2"]),
+    ["previous-page"],
+  );
 });
