@@ -1,8 +1,9 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 import { calculateDataUsagePercent, calculateUsagePercent } from "./cardUsage.js";
-import { areAllOriginalPrintEligibleCardsSelected, getOriginalPrintEligibleCards, getOriginalPrintPageSelection, isOriginalPrintEligible, resolveOriginalPrintSelection } from "./cardSelection.js";
+import { areAllOriginalPrintEligibleCardsSelected, getOriginalPrintEligibleCards, getOriginalPrintPageSelection, isOriginalPrintEligible } from "./cardSelection.js";
 
 const API_BASE = "http://localhost:8000";
+const MAX_PRINT_SELECTION = 5000;
 
 const DEFAULT_TEMPLATE_LAYOUT = {
   show_username: true, show_password: true, show_serial_number: true, show_plan: true, show_price: true,
@@ -1569,24 +1570,43 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   }
 
   function toggleSelectedCard(cardId: string) {
+    if (selectedCardIds.includes(cardId)) {
+      setSelectedCardIds((current) => current.filter((id) => id !== cardId));
+      return;
+    }
     const card = cards.find((item) => item.id === cardId);
     if (!card || !isOriginalPrintEligible(card)) return;
-    setSelectedCardIds((current) => current.includes(cardId) ? current.filter((id) => id !== cardId) : [...current, cardId]);
+    if (selectedCardIds.length >= MAX_PRINT_SELECTION) {
+      setError(`الحد الأقصى للتحديد في عملية الطباعة هو ${MAX_PRINT_SELECTION.toLocaleString("ar")} كرت.`);
+      return;
+    }
+    setSelectedCardIds((current) => current.includes(cardId) ? current : [...current, cardId]);
+  }
+
+  function updateCurrentPageSelection(checked: boolean) {
+    const nextSelection = getOriginalPrintPageSelection(cards, checked, selectedCardIds);
+    if (nextSelection.length > MAX_PRINT_SELECTION) {
+      setError(`يمكن تحديد ${MAX_PRINT_SELECTION.toLocaleString("ar")} كرت كحد أقصى للطباعة. ألغِ بعض المحددات أولاً.`);
+      return;
+    }
+    setSelectedCardIds(nextSelection);
   }
 
   function prepareSelectedCardsForPrinting() {
-    const selection = resolveOriginalPrintSelection(cards, selectedCardIds);
-    if (!selection.eligibleIds.length) { setError("حدد كروتاً منشأة وغير مخصصة للطباعة الأصلية."); return; }
-    if (selection.rejectedCount > 0) { setError("تغيّرت نتائج التحديد أو انتهت صلاحية بعض الكروت؛ أعد تحديد الكروت المؤهلة في الصفحة الحالية."); return; }
-    setSelectedPrintCardIds(selection.eligibleIds);
+    const selectedIds = [...new Set(selectedCardIds)];
+    if (!selectedIds.length) { setError("حدد كرتاً واحداً على الأقل للطباعة."); return; }
+    if (selectedIds.length > MAX_PRINT_SELECTION) {
+      setError(`الحد الأقصى للتحديد في عملية الطباعة هو ${MAX_PRINT_SELECTION.toLocaleString("ar")} كرت.`);
+      return;
+    }
+    setSelectedPrintCardIds(selectedIds);
     setPage("pos");
-    setNotice("تم تجهيز الكروت المحددة. اختر نقطة البيع لمتابعة الطباعة.");
+    setNotice(`تم تجهيز ${selectedIds.length.toLocaleString("ar")} كرت. سيعيد الخادم التحقق من أهلية جميع الكروت ونطاق نقطة البيع قبل تسجيل الطباعة.`);
   }
 
   function changeCardPage(nextOffset: number) {
     const safeOffset = Math.max(0, nextOffset);
     setCardOffset(safeOffset);
-    setSelectedCardIds([]);
     loadCards(cardSearch, safeOffset, cardBatchFilter, cardStatusFilter, cardPlanFilter, cardFreeFilter).catch((err) =>
       setError(err instanceof Error ? err.message : "تعذر تحميل صفحة الكروت")
     );
@@ -3190,6 +3210,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
 
   function renderCards() {
     const selectableCards = getOriginalPrintEligibleCards(cards);
+    const selectedOnPageCount = selectableCards.filter((card) => selectedCardIds.includes(card.id)).length;
     return <>
       <div className="section-heading"><div><h2>{user.card_visibility !== "search_any" ? "إدارة الكروت" : "البحث عن كرت"}</h2><p>{user.card_visibility === "all" ? "عرض وإدارة جميع كروت النظام." : user.card_visibility === "assigned" ? "عرض وإدارة كروت نقاط البيع المرتبطة بحسابك." : "ابحث باسم المستخدم أو الرقم التسلسلي الكامل للوصول إلى كرت من أي نقطة بيع، ثم اعرض بياناته وجلساته."}</p></div>{user.card_visibility !== "search_any" && <span className="count-tag">200 كرت لكل صفحة</span>}</div>
       {user.card_visibility !== "search_any" && cardBatchFilter && <div className="notice">تُعرض كروت الدفعة المحددة فقط. <button type="button" className="table-action" onClick={() => { setCardBatchFilter(""); setCardOffset(0); setSelectedCardIds([]); loadCards(cardSearch, 0, "").catch((err) => setError(err instanceof Error ? err.message : "تعذر تحميل الكروت")); }}>إلغاء فلتر الدفعة</button></div>}
@@ -3202,8 +3223,8 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
       {user.card_visibility !== "search_any" && cardManagementTab === "batches" ? renderBatches() : user.card_visibility !== "search_any" && cardManagementTab === "sessions" ? renderRadiusSessions() : <>
       <p className="card-source-note">هذه القائمة تعرض الكروت المسجلة في قاعدة بيانات RADIUS. جلب كروت MikroTik مباشرة سيُضاف عند تنفيذ ربط مزامنة الراوتر. تُحدَّث أرصدة الوقت والرفع والتنزيل عند وصول رسائل محاسبة RADIUS (Start / Interim / Stop)، لذلك قد تتأخر عن الاستهلاك اللحظي بين الرسائل. وقت آخر تحديث للجلسة هو آخر تحديث مسجل في RADIUS؛ وقد يتغير عند إغلاق جلسة قديمة آلياً، ولا يمثل مؤشراً لحظياً.</p>
       {(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <div className="card-selection-toolbar">
-        <label><input type="checkbox" disabled={selectableCards.length === 0} checked={selectableCards.length > 0 && selectableCards.every((card) => selectedCardIds.includes(card.id))} onChange={(e) => setSelectedCardIds(e.target.checked ? selectableCards.map((card) => card.id) : [])} /> تحديد الكروت المؤهلة في الصفحة الحالية</label>
-        <span aria-live="polite">تم تحديد {selectedCardIds.length} من {selectableCards.length} كرت مؤهل للطباعة في الصفحة الحالية</span>
+        <label><input type="checkbox" disabled={selectableCards.length === 0} checked={areAllOriginalPrintEligibleCardsSelected(cards, selectedCardIds)} onChange={(e) => updateCurrentPageSelection(e.target.checked)} /> تحديد الكروت المؤهلة في الصفحة الحالية</label>
+        <span aria-live="polite">تم تحديد {selectedCardIds.length.toLocaleString("ar")} كرت عبر الصفحات، منها {selectedOnPageCount.toLocaleString("ar")} في الصفحة الحالية (الحد الأقصى {MAX_PRINT_SELECTION.toLocaleString("ar")}).</span>
         <button type="button" disabled={!selectedCardIds.length || busy} onClick={prepareSelectedCardsForPrinting}>تجهيز المحدد للطباعة</button>
         <button type="button" className="secondary-button" disabled={!selectedCardIds.length} onClick={() => setSelectedCardIds([])}>إلغاء التحديد</button>
       </div>}
@@ -3221,10 +3242,10 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
       <div className="card-results-strip">
         <div><strong>{cards.length.toLocaleString("ar")}</strong><span>نتيجة معروضة في هذه الصفحة</span></div>
         {user.card_visibility !== "search_any" && <div><strong>{(Math.floor(cardOffset / 200) + 1).toLocaleString("ar")}</strong><span>رقم الصفحة</span></div>}
-        {(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <div><strong>{resolveOriginalPrintSelection(cards, selectedCardIds).eligibleIds.length.toLocaleString("ar")} / {getOriginalPrintEligibleCards(cards).length.toLocaleString("ar")}</strong><span>محدد / مؤهل للطباعة في الصفحة</span></div>}
+        {(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <><div><strong>{selectedOnPageCount.toLocaleString("ar")} / {selectableCards.length.toLocaleString("ar")}</strong><span>محدد / مؤهل في الصفحة</span></div><div><strong>{selectedCardIds.length.toLocaleString("ar")} / {MAX_PRINT_SELECTION.toLocaleString("ar")}</strong><span>إجمالي المحدد عبر الصفحات</span></div></>}
         {busy && <span className="card-results-loading">جارٍ تحديث النتائج…</span>}
       </div>
-      <div className="table-wrap card-management-table-wrap"><table className="card-management-table"><thead><tr>{(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <th><label><input type="checkbox" aria-label="تحديد كل الكروت المؤهلة للطباعة في الصفحة الحالية" checked={areAllOriginalPrintEligibleCardsSelected(cards, selectedCardIds)} disabled={getOriginalPrintEligibleCards(cards).length === 0} onChange={(event) => setSelectedCardIds(getOriginalPrintPageSelection(cards, event.target.checked))} /> تحديد الكل</label></th>}<th>الرقم التسلسلي</th><th>اسم المستخدم</th><th>نوع الدخول</th><th>الباقة</th><th>الحالة</th><th>أول استخدام</th><th>تاريخ الانتهاء</th><th>وقت الجلسات المستخدم / المتبقي</th><th>الوقت المتبقي للصلاحية</th><th>الجلسات النشطة / المنتهية</th><th>آخر اتصال / تحديث الجلسة</th><th>الاستهلاك (رفع / تنزيل)</th><th>البيانات المستهلكة / المتبقية</th><th>حد التزامن المسموح</th><th>السرعة</th><th>مجاني</th>{can("sessions.view") && <th>الجلسات</th>}{(can("cards.update") || can("cards.delete")) && <th>الإجراءات</th>}</tr></thead><tbody>
+      <div className="table-wrap card-management-table-wrap"><table className="card-management-table"><thead><tr>{(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <th><label><input type="checkbox" aria-label="تحديد كل الكروت المؤهلة للطباعة في الصفحة الحالية" checked={areAllOriginalPrintEligibleCardsSelected(cards, selectedCardIds)} disabled={getOriginalPrintEligibleCards(cards).length === 0} onChange={(event) => updateCurrentPageSelection(event.target.checked)} /> تحديد الكل</label></th>}<th>الرقم التسلسلي</th><th>اسم المستخدم</th><th>نوع الدخول</th><th>الباقة</th><th>الحالة</th><th>أول استخدام</th><th>تاريخ الانتهاء</th><th>وقت الجلسات المستخدم / المتبقي</th><th>الوقت المتبقي للصلاحية</th><th>الجلسات النشطة / المنتهية</th><th>آخر اتصال / تحديث الجلسة</th><th>الاستهلاك (رفع / تنزيل)</th><th>البيانات المستهلكة / المتبقية</th><th>حد التزامن المسموح</th><th>السرعة</th><th>مجاني</th>{can("sessions.view") && <th>الجلسات</th>}{(can("cards.update") || can("cards.delete")) && <th>الإجراءات</th>}</tr></thead><tbody>
         {cards.map((card) => {
           const snapshot = card.plan_snapshot ?? {};
           const remaining = typeof card.remaining_time_seconds === "number" ? card.remaining_time_seconds : null;
@@ -3267,7 +3288,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
             return mb >= 1024 ? `${(mb / 1024).toFixed(2)} جيجابايت` : `${mb.toFixed(1)} ميجابايت`;
           };
           return <tr key={card.id}>
-            {(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <td><input type="checkbox" aria-label={`تحديد ${card.username}`} disabled={!isOriginalPrintEligible(card)} checked={selectedCardIds.includes(card.id)} onChange={() => toggleSelectedCard(card.id)} /></td>}
+            {(can("printing.create") && can("pos.view")) && user.card_visibility !== "search_any" && <td><input type="checkbox" aria-label={`تحديد ${card.username}`} disabled={!isOriginalPrintEligible(card) && !selectedCardIds.includes(card.id)} checked={selectedCardIds.includes(card.id)} onChange={() => toggleSelectedCard(card.id)} /></td>}
             <td>{card.serial_number}</td><td>{card.username}</td><td>{card.card_type}</td>
             <td>{plans.find((p) => p.id === card.plan_id)?.name ?? card.plan_id}</td>
             <td>{card.status === "generated" ? "منشأ" : card.status === "allocated" ? "مخصص لنقطة بيع" : card.status === "active" ? "متصل" : card.status === "suspended" ? "موقوف" : card.status === "cancelled" ? "ملغي" : card.status === "printed_free" ? "مجاني مطبوع" : card.status === "expired" ? "منتهي الصلاحية" : card.status === "exhausted" ? "نفد الرصيد" : card.status}</td>
