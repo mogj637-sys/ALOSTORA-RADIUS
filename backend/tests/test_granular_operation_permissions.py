@@ -60,6 +60,20 @@ def _cleanup_role_user(role_code, username):
     db.close()
 
 
+def _cleanup_router(client, owner_headers, nas_identifier):
+    db = SessionLocal()
+    item = db.query(Router).filter_by(nas_identifier=nas_identifier).first()
+    router_id = item.id if item is not None else None
+    db.close()
+    if router_id is not None:
+        client.patch(
+            f"/api/v1/routers/{router_id}",
+            headers=owner_headers,
+            json={"is_active": False},
+        )
+        client.delete(f"/api/v1/routers/{router_id}", headers=owner_headers)
+
+
 def test_print_history_uses_printing_view_and_enforces_point_scope(owner_client):
     client, owner_headers, _ = owner_client
     point_a = client.post(
@@ -375,6 +389,109 @@ def test_owner_cannot_disable_or_demote_self_and_admin_responses_hide_password_h
     assert "password" not in identity.json()
 
 
+def test_router_create_is_independent_from_view_and_never_returns_secrets(owner_client):
+    client, owner_headers, _ = owner_client
+    nas_identifier = "CI-ROUTER-CREATE-" + secrets.token_hex(4)
+    radius_secret = "ci-router-radius-secret-" + secrets.token_hex(8)
+    api_secret = "ci-router-api-secret-" + secrets.token_hex(8)
+    role_code = username = None
+    try:
+        role_code, username, _, create_headers = _create_role_user(
+            client, owner_headers, ["routers.create"]
+        )
+        created = client.post(
+            "/api/v1/routers",
+            headers=create_headers,
+            json={
+                "name": "CI Router Create",
+                "nas_identifier": nas_identifier,
+                "management_host": "192.0.2.88",
+                "api_username": "ci-router-api",
+                "api_secret": api_secret,
+                "radius_secret": radius_secret,
+            },
+        )
+        assert created.status_code == 201, created.text
+        body = created.json()
+        assert body["nas_identifier"] == nas_identifier
+        for secret_field in ("api_secret", "api_secret_encrypted", "radius_secret", "radius_secret_encrypted"):
+            assert secret_field not in body
+        assert api_secret not in str(body)
+        assert radius_secret not in str(body)
+        assert client.get("/api/v1/routers?include_inactive=true", headers=create_headers).status_code == 403
+        assert client.get(
+            "/api/v1/routers/operation-options",
+            params={"operation": "update", "q": nas_identifier},
+            headers=create_headers,
+        ).status_code == 403
+    finally:
+        _cleanup_router(client, owner_headers, nas_identifier)
+        if role_code and username:
+            _cleanup_role_user(role_code, username)
+
+
+def test_router_update_is_independent_from_view_and_uses_safe_operation_options(owner_client):
+    client, owner_headers, _ = owner_client
+    nas_identifier = "CI-ROUTER-UPDATE-" + secrets.token_hex(4)
+    role_code = username = None
+    created = client.post(
+        "/api/v1/routers",
+        headers=owner_headers,
+        json={
+            "name": "CI Router Before Update",
+            "nas_identifier": nas_identifier,
+            "management_host": "192.0.2.89",
+            "radius_secret": "ci-router-radius-secret-" + secrets.token_hex(8),
+        },
+    )
+    assert created.status_code == 201, created.text
+    router_id = created.json()["id"]
+    try:
+        role_code, username, _, update_headers = _create_role_user(
+            client, owner_headers, ["routers.update"]
+        )
+        assert client.get("/api/v1/routers?include_inactive=true", headers=update_headers).status_code == 403
+        options = client.get(
+            "/api/v1/routers/operation-options",
+            params={"operation": "update", "q": nas_identifier},
+            headers=update_headers,
+        )
+        assert options.status_code == 200, options.text
+        assert options.json() == [{
+            "id": router_id,
+            "name": "CI Router Before Update",
+            "nas_identifier": nas_identifier,
+            "is_active": True,
+        }]
+        edit = client.get(f"/api/v1/routers/{router_id}/edit", headers=update_headers)
+        assert edit.status_code == 200, edit.text
+        assert edit.json()["management_host"] == "192.0.2.89"
+        assert "api_username" not in edit.json()
+        for secret_field in ("api_secret", "api_secret_encrypted", "radius_secret", "radius_secret_encrypted"):
+            assert secret_field not in edit.json()
+        changed = client.patch(
+            f"/api/v1/routers/{router_id}",
+            headers=update_headers,
+            json={"name": "CI Router Updated"},
+        )
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["name"] == "CI Router Updated"
+        assert client.get(
+            "/api/v1/routers/operation-options",
+            params={"operation": "delete", "q": nas_identifier},
+            headers=update_headers,
+        ).status_code == 403
+        assert client.get(
+            "/api/v1/routers/operation-options",
+            params={"operation": "update", "q": " x "},
+            headers=update_headers,
+        ).status_code == 422
+    finally:
+        _cleanup_router(client, owner_headers, nas_identifier)
+        if role_code and username:
+            _cleanup_role_user(role_code, username)
+
+
 def test_router_delete_is_independent_and_preserves_active_or_referenced_routers(owner_client):
     client, owner_headers, _ = owner_client
     nas_identifier = "CI-ROUTER-DELETE-" + secrets.token_hex(4)
@@ -402,6 +519,24 @@ def test_router_delete_is_independent_and_preserves_active_or_referenced_routers
         assert client.get("/api/v1/routers", headers=viewer_headers).status_code == 200
         assert client.delete(f"/api/v1/routers/{router_id}", headers=viewer_headers).status_code == 403
         assert client.get("/api/v1/routers", headers=delete_headers).status_code == 403
+        delete_options = client.get(
+            "/api/v1/routers/operation-options",
+            params={"operation": "delete", "q": nas_identifier},
+            headers=delete_headers,
+        )
+        assert delete_options.status_code == 200, delete_options.text
+        assert delete_options.json() == [{
+            "id": router_id,
+            "name": "CI Router Delete",
+            "nas_identifier": nas_identifier,
+            "is_active": True,
+        }]
+        assert client.get(
+            "/api/v1/routers/operation-options",
+            params={"operation": "update", "q": nas_identifier},
+            headers=delete_headers,
+        ).status_code == 403
+        assert client.get(f"/api/v1/routers/{router_id}/edit", headers=delete_headers).status_code == 403
 
         active_delete = client.delete(f"/api/v1/routers/{router_id}", headers=delete_headers)
         assert active_delete.status_code == 409, active_delete.text
