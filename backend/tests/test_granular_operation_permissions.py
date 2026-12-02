@@ -476,6 +476,14 @@ def test_router_update_is_independent_from_view_and_uses_safe_operation_options(
         )
         assert changed.status_code == 200, changed.text
         assert changed.json()["name"] == "CI Router Updated"
+        assert client.delete(f"/api/v1/routers/{router_id}", headers=update_headers).status_code == 403
+        deactivated = client.patch(
+            f"/api/v1/routers/{router_id}",
+            headers=update_headers,
+            json={"is_active": False},
+        )
+        assert deactivated.status_code == 200, deactivated.text
+        assert deactivated.json()["is_active"] is False
         assert client.get(
             "/api/v1/routers/operation-options",
             params={"operation": "delete", "q": nas_identifier},
@@ -537,6 +545,11 @@ def test_router_delete_is_independent_and_preserves_active_or_referenced_routers
             headers=delete_headers,
         ).status_code == 403
         assert client.get(f"/api/v1/routers/{router_id}/edit", headers=delete_headers).status_code == 403
+        assert client.patch(
+            f"/api/v1/routers/{router_id}",
+            headers=delete_headers,
+            json={"name": "CI unauthorized update"},
+        ).status_code == 403
 
         active_delete = client.delete(f"/api/v1/routers/{router_id}", headers=delete_headers)
         assert active_delete.status_code == 409, active_delete.text
