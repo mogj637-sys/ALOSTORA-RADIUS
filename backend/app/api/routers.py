@@ -1,15 +1,19 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from datetime import datetime, timezone
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_permission
+from app.api.deps import get_current_user, require_permission
 from app.db.session import get_db
 from app.models.auth import AdminUser
 from app.models.core import RadiusSession, Router
 from app.models.user_manager import UserManagerCardSource, UserManagerSyncRun
 from app.services.audit import record_audit
-from app.schemas.routers import RouterCreate, RouterResponse, RouterUpdate
+from app.services.permissions import has_permission
+from app.schemas.routers import RouterCreate, RouterEditResponse, RouterOperationOption, RouterResponse, RouterUpdate
 from app.services.router_secrets import (
     RouterSecretEncryptionNotConfigured,
     encrypt_router_secret,
@@ -30,6 +34,35 @@ def _encrypt(value: str) -> str:
         raise HTTPException(status_code=503, detail=str(exc))
 
 
+def require_router_operation(
+    operation: Literal["update", "delete"] = Query(...),
+    user: AdminUser = Depends(get_current_user),
+) -> AdminUser:
+    permission_code = "routers." + operation
+    if not has_permission(user, permission_code):
+        raise HTTPException(status_code=403, detail=f"ليست لديك صلاحية تنفيذ هذه العملية ({permission_code})")
+    return user
+
+
+@router.get("/operation-options", response_model=list[RouterOperationOption])
+def router_operation_options(
+    q: str = Query(..., min_length=2, max_length=120),
+    db: Session = Depends(get_db),
+    _user: AdminUser = Depends(require_router_operation),
+):
+    normalized = q.strip()
+    if len(normalized) < 2:
+        raise HTTPException(status_code=422, detail="أدخل حرفين على الأقل للبحث عن الراوتر")
+    pattern = "%" + normalized + "%"
+    rows = (
+        db.query(Router.id, Router.name, Router.nas_identifier, Router.is_active)
+        .filter(or_(Router.name.ilike(pattern), Router.nas_identifier.ilike(pattern)))
+        .order_by(Router.id.desc())
+        .limit(20)
+        .all()
+    )
+    return [{"id": row.id, "name": row.name, "nas_identifier": row.nas_identifier, "is_active": row.is_active} for row in rows]
+
 @router.get("", response_model=list[RouterResponse], dependencies=[Depends(require_permission("routers.view"))])
 def list_routers(include_inactive: bool = False, db: Session = Depends(get_db)):
     query = db.query(Router)
@@ -37,6 +70,26 @@ def list_routers(include_inactive: bool = False, db: Session = Depends(get_db)):
         query = query.filter(Router.is_active.is_(True))
     return query.order_by(Router.id.desc()).all()
 
+
+@router.get("/{router_id}/edit", response_model=RouterEditResponse, dependencies=[Depends(require_permission("routers.update"))])
+def get_router_for_edit(router_id: int, db: Session = Depends(get_db)):
+    item = (
+        db.query(Router.id, Router.name, Router.nas_identifier, Router.management_host, Router.radius_client_address, Router.api_port, Router.routeros_version, Router.is_active)
+        .filter(Router.id == router_id)
+        .first()
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="الراوتر غير موجود")
+    return {
+        "id": item.id,
+        "name": item.name,
+        "nas_identifier": item.nas_identifier,
+        "management_host": item.management_host,
+        "radius_client_address": item.radius_client_address,
+        "api_port": item.api_port,
+        "routeros_version": item.routeros_version,
+        "is_active": item.is_active,
+    }
 
 @router.post("/{router_id}/test-connection", dependencies=[Depends(require_permission("routers.update"))])
 def test_router_connection(
