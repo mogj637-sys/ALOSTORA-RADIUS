@@ -1411,7 +1411,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     }
   }
 
-  async function toggleRouter(item: RouterRecord) {
+  async function toggleRouter(item: Pick<RouterRecord, "id" | "name" | "is_active">) {
     if (!can("routers.update")) { setError("ليست لديك صلاحية تعديل الراوترات."); return; }
     setBusy(true); setError(""); setNotice("");
     try {
@@ -4267,7 +4267,10 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
                 {routerOperationOptions.map((item) => <option key={item.id} value={String(item.id)}>{item.name} — {item.nas_identifier} — {item.is_active ? "مفعل" : "متوقف"}</option>)}
               </select>
             </label>}
-            {routerOperation === "update" && selectedRouterOperation && <div className="form-actions"><button type="button" disabled={busy} onClick={loadRouterForEdit}>تحميل بيانات التعديل</button></div>}
+            {routerOperation === "update" && selectedRouterOperation && <>
+              <div className="form-actions"><button type="button" disabled={busy} onClick={loadRouterForEdit}>تحميل بيانات التعديل</button></div>
+              <div className="form-actions"><button type="button" className="secondary-button" disabled={busy} onClick={() => toggleRouter(selectedRouterOperation)}>{selectedRouterOperation.is_active ? "إيقاف الراوتر" : "تفعيل الراوتر"}</button></div>
+            </>}
             {routerOperation === "delete" && selectedRouterOperation && (
               <div className="form-actions">
                 {selectedRouterOperation.is_active && <span className="field-hint">يجب إيقاف الراوتر أولاً قبل حذفه.</span>}
