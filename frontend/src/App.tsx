@@ -4251,6 +4251,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
                 setRouterOperation(nextOperation);
                 setRouterOperationOptions([]);
                 setSelectedRouterOperationId("");
+                setNotice("");
                 if (editingRouterId !== null) resetRouterDraft();
               }}>
                 {can("routers.update") && <option value="update">تعديل راوتر</option>}
@@ -4258,7 +4259,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
               </select>
             </label>
             <label>اسم الراوتر أو NAS Identifier
-              <input value={routerOperationQuery} onChange={(event) => { setRouterOperationQuery(event.target.value); setRouterOperationOptions([]); setSelectedRouterOperationId(""); }} maxLength={120} minLength={2} placeholder="أدخل حرفين على الأقل" />
+              <input value={routerOperationQuery} onChange={(event) => { setRouterOperationQuery(event.target.value); setRouterOperationOptions([]); setSelectedRouterOperationId(""); setNotice(""); if (editingRouterId !== null) resetRouterDraft(); }} maxLength={120} minLength={2} placeholder="أدخل حرفين على الأقل" />
             </label>
             <div className="form-actions"><button type="button" disabled={loadingRouterOperationOptions || routerOperationQuery.trim().length < 2} onClick={() => loadRouterOperationOptions()}>{loadingRouterOperationOptions ? "جارٍ البحث..." : "بحث عن الراوتر"}</button></div>
             {routerOperationOptions.length > 0 && <label>نتائج البحث
