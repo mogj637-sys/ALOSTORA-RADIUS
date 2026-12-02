@@ -18,4 +18,5 @@ export function areAllOriginalPrintEligibleCardsSelected(
 export function getOriginalPrintPageSelection(
   cards: OriginalPrintCard[],
   checked: boolean,
+  selectedIds?: string[],
 ): string[];
