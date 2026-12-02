@@ -23,21 +23,30 @@ export function resolveOriginalPrintSelection(cards, selectedIds) {
 }
 
 /**
- * True only when every eligible card on the current page, and no stale ID,
- * is present in the current selection.
+ * True when every eligible card on the current page is selected.
+ * Selections retained from other pages do not affect the page checkbox.
  */
 export function areAllOriginalPrintEligibleCardsSelected(cards, selectedIds) {
   const eligibleIds = getOriginalPrintEligibleCards(cards).map((card) => card.id);
-  if (eligibleIds.length === 0 || selectedIds.length !== eligibleIds.length) return false;
+  if (eligibleIds.length === 0) return false;
 
   const selected = new Set(selectedIds);
-  return selected.size === eligibleIds.length && eligibleIds.every((id) => selected.has(id));
+  return eligibleIds.every((id) => selected.has(id));
 }
 
 /**
- * Builds a page-scoped select-all result. Clearing the page checkbox clears
- * the page selection; selecting it never includes assigned or ineligible cards.
+ * Updates only the current page while retaining selections from other pages.
+ * Unchecking the page also removes any stale selection belonging to that page.
  */
-export function getOriginalPrintPageSelection(cards, checked) {
-  return checked ? getOriginalPrintEligibleCards(cards).map((card) => card.id) : [];
+export function getOriginalPrintPageSelection(cards, checked, selectedIds = []) {
+  const currentPageIds = new Set(cards.map((card) => card.id));
+  const nextSelection = new Set(selectedIds.filter((id) => !currentPageIds.has(id)));
+
+  if (checked) {
+    for (const card of getOriginalPrintEligibleCards(cards)) {
+      nextSelection.add(card.id);
+    }
+  }
+
+  return [...nextSelection];
 }
