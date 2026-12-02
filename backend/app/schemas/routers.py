@@ -98,3 +98,21 @@ class RouterResponse(BaseModel):
     is_active: bool
     last_seen_at: datetime | None
     created_at: datetime
+
+
+class RouterOperationOption(BaseModel):
+    id: int
+    name: str
+    nas_identifier: str
+    is_active: bool
+
+
+class RouterEditResponse(BaseModel):
+    id: int
+    name: str
+    nas_identifier: str
+    management_host: str
+    radius_client_address: str | None
+    api_port: int
+    routeros_version: str | None
+    is_active: bool
