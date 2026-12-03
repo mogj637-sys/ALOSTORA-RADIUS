@@ -48,6 +48,15 @@ class PointOfSaleOperationOption(BaseModel):
     is_active: bool
 
 
+class PointOfSaleOperationEditResponse(BaseModel):
+    id: int
+    code: str
+    name: str
+    contact_name: str | None
+    phone: str | None
+    is_active: bool
+
+
 class PointOfSaleInventoryResponse(BaseModel):
     point_of_sale_id: int
     point_of_sale_name: str
