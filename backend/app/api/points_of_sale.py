@@ -17,6 +17,7 @@ from app.schemas.points_of_sale import (
     PointOfSaleInventoryResponse,
     PointOfSaleResponse,
     PointOfSaleOperationOption,
+    PointOfSaleOperationEditResponse,
     PointOfSaleUpdate,
 )
 
@@ -40,7 +41,7 @@ def list_points_of_sale(include_inactive: bool = False, db: Session = Depends(ge
 
 @router.get("/operation-options", response_model=list[PointOfSaleOperationOption])
 def list_operation_options(
-    operation: Literal["cards.create", "finance.create", "finance.update", "finance.delete", "printing.create"] = Query(...),
+    operation: Literal["cards.create", "finance.create", "finance.update", "finance.delete", "printing.create", "pos.update", "pos.delete"] = Query(...),
     db: Session = Depends(get_db),
     user: AdminUser = Depends(get_current_user),
 ):
@@ -97,6 +98,31 @@ def create_point_of_sale(payload: PointOfSaleCreate, db: Session = Depends(get_d
         raise HTTPException(status_code=409, detail="رمز نقطة البيع مستخدم من قبل")
     db.refresh(point)
     return point
+
+
+
+
+
+@router.get("/{point_id}/edit", response_model=PointOfSaleOperationEditResponse)
+def get_point_of_sale_for_edit(
+    point_id: int,
+    db: Session = Depends(get_db),
+    user: AdminUser = Depends(require_permission("pos.update")),
+):
+    _require_scope = is_owner(user) or point_id in {point.id for point in user.point_of_sales}
+    if not _require_scope:
+        raise HTTPException(status_code=403, detail="لا تملك صلاحية إدارة نقطة البيع هذه")
+    point = db.get(PointOfSale, point_id)
+    if point is None:
+        raise HTTPException(status_code=404, detail="نقطة البيع غير موجودة")
+    return {
+        "id": point.id,
+        "code": point.code,
+        "name": point.name,
+        "contact_name": point.contact_name,
+        "phone": point.phone,
+        "is_active": point.is_active,
+    }
 
 
 @router.patch("/{point_id}", response_model=PointOfSaleResponse, dependencies=[Depends(require_permission("pos.update"))])
