@@ -1,20 +1,24 @@
-export function isOriginalPrintEligible(card) {
-  return card?.status === "generated" && card?.assigned_pos_id === null;
+export function isOriginalPrintEligible(card, now = Date.now()) {
+  if (card?.status !== "generated" || card?.assigned_pos_id !== null) return false;
+  if (card.expires_at == null) return true;
+
+  const expiresAt = Date.parse(card.expires_at);
+  return Number.isFinite(expiresAt) && expiresAt > now;
 }
 
-export function getOriginalPrintEligibleCards(cards) {
-  return cards.filter(isOriginalPrintEligible);
+export function getOriginalPrintEligibleCards(cards, now = Date.now()) {
+  return cards.filter((card) => isOriginalPrintEligible(card, now));
 }
 
 /**
  * Resolves a selection against the currently loaded page.
  * Missing IDs and cards that are no longer eligible are rejected together.
  */
-export function resolveOriginalPrintSelection(cards, selectedIds) {
+export function resolveOriginalPrintSelection(cards, selectedIds, now = Date.now()) {
   const requestedIds = [...new Set(selectedIds)];
   const requested = new Set(requestedIds);
   const selectedCards = cards.filter((card) => requested.has(card.id));
-  const eligibleCards = selectedCards.filter(isOriginalPrintEligible);
+  const eligibleCards = selectedCards.filter((card) => isOriginalPrintEligible(card, now));
 
   return {
     eligibleIds: eligibleCards.map((card) => card.id),
@@ -26,8 +30,8 @@ export function resolveOriginalPrintSelection(cards, selectedIds) {
  * True when every eligible card on the current page is selected.
  * Selections retained from other pages do not affect the page checkbox.
  */
-export function areAllOriginalPrintEligibleCardsSelected(cards, selectedIds) {
-  const eligibleIds = getOriginalPrintEligibleCards(cards).map((card) => card.id);
+export function areAllOriginalPrintEligibleCardsSelected(cards, selectedIds, now = Date.now()) {
+  const eligibleIds = getOriginalPrintEligibleCards(cards, now).map((card) => card.id);
   if (eligibleIds.length === 0) return false;
 
   const selected = new Set(selectedIds);
@@ -38,12 +42,12 @@ export function areAllOriginalPrintEligibleCardsSelected(cards, selectedIds) {
  * Updates only the current page while retaining selections from other pages.
  * Unchecking the page also removes any stale selection belonging to that page.
  */
-export function getOriginalPrintPageSelection(cards, checked, selectedIds = []) {
+export function getOriginalPrintPageSelection(cards, checked, selectedIds = [], now = Date.now()) {
   const currentPageIds = new Set(cards.map((card) => card.id));
   const nextSelection = new Set(selectedIds.filter((id) => !currentPageIds.has(id)));
 
   if (checked) {
-    for (const card of getOriginalPrintEligibleCards(cards)) {
+    for (const card of getOriginalPrintEligibleCards(cards, now)) {
       nextSelection.add(card.id);
     }
   }
