@@ -125,7 +125,7 @@ def get_point_of_sale_for_edit(
     }
 
 
-@router.patch("/{point_id}", response_model=PointOfSaleResponse, dependencies=[Depends(require_permission("pos.update"))])
+@router.patch("/{point_id}", response_model=PointOfSaleOperationEditResponse, dependencies=[Depends(require_permission("pos.update"))])
 def update_point_of_sale(
     point_id: int,
     payload: PointOfSaleUpdate,
@@ -149,7 +149,14 @@ def update_point_of_sale(
     record_audit(db, user, "pos.updated", "point_of_sale", f"تعديل نقطة بيع {point.name}", entity_id=point.id, details={"before": before, "after": changes})
     db.commit()
     db.refresh(point)
-    return point
+    return {
+        "id": point.id,
+        "code": point.code,
+        "name": point.name,
+        "contact_name": point.contact_name,
+        "phone": point.phone,
+        "is_active": point.is_active,
+    }
 
 
 @router.delete("/{point_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_permission("pos.delete"))])
