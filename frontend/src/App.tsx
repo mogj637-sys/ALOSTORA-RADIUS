@@ -1,6 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 import { calculateDataUsagePercent, calculateUsagePercent } from "./cardUsage.js";
-import { areAllOriginalPrintEligibleCardsSelected, getOriginalPrintEligibleCards, getOriginalPrintPageSelection, isOriginalPrintEligible } from "./cardSelection.js";
+import { areAllOriginalPrintEligibleCardsSelected, getOriginalPrintEligibleCards, getOriginalPrintPageSelection, isOriginalPrintEligible, reconcileOriginalPrintSelection } from "./cardSelection.js";
 
 const API_BASE = "http://localhost:8000";
 const MAX_PRINT_SELECTION = 5000;
@@ -1654,15 +1654,22 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   }
 
   function prepareSelectedCardsForPrinting() {
-    const selectedIds = [...new Set(selectedCardIds)];
-    if (!selectedIds.length) { setError("حدد كرتاً واحداً على الأقل للطباعة."); return; }
+    const { selectedIds, rejectedCount } = reconcileOriginalPrintSelection(cards, selectedCardIds);
+    setSelectedCardIds(selectedIds);
+    if (rejectedCount > 0) {
+      setNotice(`استُبعد ${rejectedCount.toLocaleString("ar")} كرت لم تعد مؤهلة للطباعة. احتُفظ بالتحديدات من الصفحات الأخرى، وسيعيد الخادم التحقق منها قبل تسجيل العملية.`);
+    }
+    if (!selectedIds.length) {
+      setError(rejectedCount > 0 ? "لم يتبقَّ كرت مؤهل للطباعة من التحديد الحالي." : "حدد كرتاً واحداً على الأقل للطباعة.");
+      return;
+    }
     if (selectedIds.length > MAX_PRINT_SELECTION) {
       setError(`الحد الأقصى للتحديد في عملية الطباعة هو ${MAX_PRINT_SELECTION.toLocaleString("ar")} كرت.`);
       return;
     }
     setSelectedPrintCardIds(selectedIds);
     setPage("pos");
-    setNotice(`تم تجهيز ${selectedIds.length.toLocaleString("ar")} كرت. سيعيد الخادم التحقق من أهلية جميع الكروت ونطاق نقطة البيع قبل تسجيل الطباعة.`);
+    setNotice(`تم تجهيز ${selectedIds.length.toLocaleString("ar")} كرت${rejectedCount > 0 ? ` بعد استبعاد ${rejectedCount.toLocaleString("ar")} غير مؤهل` : ""}. سيعيد الخادم التحقق من أهلية جميع الكروت ونطاق نقطة البيع قبل تسجيل الطباعة.`);
   }
 
   function changeCardPage(nextOffset: number) {
