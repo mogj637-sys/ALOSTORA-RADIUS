@@ -1252,3 +1252,24 @@ def test_printing_reprint_permission_is_separate_from_create_credentials_and_pos
             )
         cleanup.commit()
         cleanup.close()
+
+
+def test_pos_create_cannot_set_owner_only_settings(owner_client):
+    client, owner_headers, _ = owner_client
+    role_code, username, _, staff_headers = _create_role_user(
+        client, owner_headers, ["pos.create"]
+    )
+    try:
+        denied = client.post(
+            "/api/v1/points-of-sale",
+            headers=staff_headers,
+            json={
+                "code": "CI-POS-PRIV-" + secrets.token_hex(3),
+                "name": "CI نقطة إعدادات محمية",
+                "debt_limit": "500.00",
+            },
+        )
+        assert denied.status_code == 403, denied.text
+        assert "debt_limit" not in denied.text
+    finally:
+        _cleanup_role_user(role_code, username)
