@@ -71,8 +71,11 @@ def list_operation_options(
     return query.order_by(PointOfSale.id.desc()).all()
 
 
-@router.post("", response_model=PointOfSaleResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permission("pos.create"))])
+@router.post("", response_model=PointOfSaleOperationEditResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_permission("pos.create"))])
 def create_point_of_sale(payload: PointOfSaleCreate, db: Session = Depends(get_db), user: AdminUser = Depends(require_permission("pos.create"))):
+    privileged_fields = {"debt_limit", "allow_card_creation", "allow_printing"}
+    if not is_owner(user) and privileged_fields.intersection(payload.model_fields_set):
+        raise HTTPException(status_code=403, detail="تحديد سقف المديونية وإعدادات التشغيل متاح لمدير النظام فقط")
     point = PointOfSale(**payload.model_dump())
     db.add(point)
     try:
@@ -97,7 +100,14 @@ def create_point_of_sale(payload: PointOfSaleCreate, db: Session = Depends(get_d
         db.rollback()
         raise HTTPException(status_code=409, detail="رمز نقطة البيع مستخدم من قبل")
     db.refresh(point)
-    return point
+    return {
+        "id": point.id,
+        "code": point.code,
+        "name": point.name,
+        "contact_name": point.contact_name,
+        "phone": point.phone,
+        "is_active": point.is_active,
+    }
 
 
 
