@@ -6,6 +6,7 @@ import {
   getOriginalPrintEligibleCards,
   getOriginalPrintPageSelection,
   isOriginalPrintEligible,
+  reconcileOriginalPrintSelection,
   resolveOriginalPrintSelection,
 } from "../src/cardSelection.js";
 
@@ -93,4 +94,24 @@ test("clearing the current page removes only its IDs and preserves other page se
     getOriginalPrintPageSelection(pageWithMultipleEligibleCards, false, ["previous-page", "ready", "ready-2"], now),
     ["previous-page"],
   );
+});
+
+
+test("revalidation removes newly ineligible cards on the current page and preserves other pages", () => {
+  const expiredAfterLoad = { id: "expired-now", status: "generated", assigned_pos_id: null, expires_at: "2026-12-04T11:59:59.000Z" };
+  const result = reconcileOriginalPrintSelection(
+    [cards[0], expiredAfterLoad],
+    ["ready", "expired-now", "previous-page"],
+    now,
+  );
+  assert.deepEqual(result, { selectedIds: ["ready", "previous-page"], rejectedCount: 1 });
+});
+
+test("revalidation deduplicates retained selections and reports every newly ineligible current-page card", () => {
+  const result = reconcileOriginalPrintSelection(
+    [cards[0], cards[3]],
+    ["ready", "ready", "expired", "other-page"],
+    now,
+  );
+  assert.deepEqual(result, { selectedIds: ["ready", "other-page"], rejectedCount: 1 });
 });
