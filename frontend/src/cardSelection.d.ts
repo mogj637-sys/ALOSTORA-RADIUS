@@ -24,3 +24,9 @@ export function getOriginalPrintPageSelection(
   selectedIds?: string[],
   now?: number,
 ): string[];
+
+export function reconcileOriginalPrintSelection(
+  cards: OriginalPrintCard[],
+  selectedIds: string[],
+  now?: number,
+): { selectedIds: string[]; rejectedCount: number };
