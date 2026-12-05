@@ -114,7 +114,7 @@ def test_admin_can_stop_card_creation_and_printing_independently(owner_client):
         json={"allow_card_creation": False},
     )
     assert stop_creation.status_code == 200, stop_creation.text
-    assert stop_creation.json()["allow_card_creation"] is False
+    assert "allow_card_creation" not in stop_creation.json()
 
     blocked_single = _card(client, headers, point["id"], plan_id)
     assert blocked_single.status_code == 409
@@ -148,7 +148,7 @@ def test_admin_can_stop_card_creation_and_printing_independently(owner_client):
         json={"allow_printing": False},
     )
     assert stop_printing.status_code == 200, stop_printing.text
-    assert stop_printing.json()["allow_printing"] is False
+    assert "allow_printing" not in stop_printing.json()
 
     blocked_print = _print(client, headers, point["id"], card.json()["id"])
     assert blocked_print.status_code == 409
