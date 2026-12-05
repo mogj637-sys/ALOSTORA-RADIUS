@@ -54,3 +54,28 @@ export function getOriginalPrintPageSelection(cards, checked, selectedIds = [], 
 
   return [...nextSelection];
 }
+
+
+/**
+ * Revalidates selected cards on the currently loaded page while retaining
+ * selections from other pages, whose records are not loaded here.
+ */
+export function reconcileOriginalPrintSelection(cards, selectedIds, now = Date.now()) {
+  const requestedIds = [...new Set(selectedIds)];
+  const currentPage = new Map(cards.map((card) => [card.id, card]));
+  const retainedIds = [];
+  let rejectedCount = 0;
+
+  for (const id of requestedIds) {
+    const card = currentPage.get(id);
+    if (!card) {
+      retainedIds.push(id);
+    } else if (isOriginalPrintEligible(card, now)) {
+      retainedIds.push(id);
+    } else {
+      rejectedCount += 1;
+    }
+  }
+
+  return { selectedIds: retainedIds, rejectedCount };
+}
