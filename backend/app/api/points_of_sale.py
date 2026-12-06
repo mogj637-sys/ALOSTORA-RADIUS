@@ -76,7 +76,15 @@ def create_point_of_sale(payload: PointOfSaleCreate, db: Session = Depends(get_d
     privileged_fields = {"debt_limit", "allow_card_creation", "allow_printing"}
     if not is_owner(user) and privileged_fields.intersection(payload.model_fields_set):
         raise HTTPException(status_code=403, detail="تحديد سقف المديونية وإعدادات التشغيل متاح لمدير النظام فقط")
-    point = PointOfSale(**payload.model_dump())
+    point_data = payload.model_dump()
+    if not is_owner(user):
+        # Do not let schema defaults implicitly grant operational privileges.
+        point_data.update({
+            "debt_limit": None,
+            "allow_card_creation": False,
+            "allow_printing": False,
+        })
+    point = PointOfSale(**point_data)
     db.add(point)
     try:
         db.flush()
