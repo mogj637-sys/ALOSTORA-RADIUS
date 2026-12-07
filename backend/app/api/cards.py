@@ -27,6 +27,7 @@ from app.schemas.cards import (
     CardPrintSelectionResolveResponse,
     CardPrintSelectionItem,
     CardDeleteOption,
+    CardOperationOption,
 )
 from app.services.card_generator import generate_password, generate_username
 from app.services.credentials import CredentialEncryptionNotConfigured, encrypt_credential
@@ -240,7 +241,7 @@ def get_card_delete_options(
     )
 
 
-@router.get("/operation-options")
+@router.get("/operation-options", response_model=CardOperationOption)
 def get_card_operation_options(
     identifier: str = Query(..., min_length=1, max_length=120),
     db: Session = Depends(get_db),
