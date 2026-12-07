@@ -240,6 +240,42 @@ def get_card_delete_options(
     )
 
 
+@router.get("/operation-options")
+def get_card_operation_options(
+    identifier: str = Query(..., min_length=1, max_length=120),
+    db: Session = Depends(get_db),
+    user: AdminUser = Depends(require_permission("cards.update")),
+):
+    """Resolve one exact card for an update action without granting cards.view."""
+    exact_identifier = identifier.strip()
+    if not exact_identifier:
+        raise HTTPException(status_code=422, detail="أدخل اسم المستخدم أو الرقم التسلسلي كاملاً")
+    matches = db.query(Card).filter(
+        or_(
+            func.lower(Card.username) == exact_identifier.lower(),
+            func.lower(Card.serial_number) == exact_identifier.lower(),
+        )
+    ).limit(2).all()
+    if not matches:
+        raise HTTPException(status_code=404, detail="لم يتم العثور على الكرت بهذا البحث")
+    if len(matches) > 1:
+        raise HTTPException(status_code=409, detail="المعرّف يطابق أكثر من كرت؛ استخدم الرقم التسلسلي الكامل")
+    card = matches[0]
+    _ensure_card_operation_scope(card, user, db, exact_identifier=exact_identifier)
+    return {
+        "id": card.id,
+        "username": card.username,
+        "serial_number": card.serial_number,
+        "card_type": card.card_type,
+        "status": card.status,
+        "assigned_pos_id": card.assigned_pos_id,
+        "first_used_at": card.first_used_at,
+        "can_suspend": card.status in {"generated", "allocated", "active", "printed_free"},
+        "can_reactivate": card.status == "suspended",
+        "can_cancel": card.status in {"generated", "printed_free"} and card.first_used_at is None and card.assigned_pos_id is None,
+    }
+
+
 @router.get("/batches", response_model=list[CardBatchListItem])
 def list_card_batches(
     limit: int = Query(default=100, ge=1, le=500),
