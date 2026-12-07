@@ -155,6 +155,19 @@ class CardStatusUpdate(BaseModel):
     confirmation_identifier: str | None = Field(default=None, max_length=120)
 
 
+class CardOperationOption(BaseModel):
+    id: UUID
+    username: str
+    serial_number: str
+    card_type: str
+    status: str
+    assigned_pos_id: int | None
+    first_used_at: datetime | None
+    can_suspend: bool
+    can_reactivate: bool
+    can_cancel: bool
+
+
 class CardDeleteOption(BaseModel):
     id: UUID
     username: str
