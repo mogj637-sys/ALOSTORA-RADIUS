@@ -5,6 +5,7 @@ from app.db.session import SessionLocal
 from app.models.auth import AdminUser, Role
 from app.models.core import Card, CardBatch, CardEvent, CardTemplate, Plan, PointOfSale, PosAccountEntry, PosInventoryMovement, PrintJob, PrintJobItem, Router
 from app.models.user_manager import UserManagerSyncRun
+from app.schemas.cards import CardStatusUpdateResponse
 
 
 def _create_role_user(client, owner_headers, permissions, *, point_ids=None):
@@ -1273,3 +1274,16 @@ def test_pos_create_cannot_set_owner_only_settings(owner_client):
         assert "debt_limit" not in denied.text
     finally:
         _cleanup_role_user(role_code, username)
+
+
+def test_card_status_update_response_excludes_sensitive_fields():
+    allowed_fields = {"id", "username", "serial_number", "status"}
+    assert set(CardStatusUpdateResponse.model_fields) == allowed_fields
+    payload = CardStatusUpdateResponse(
+        id=uuid4(),
+        username="SAFE_USER",
+        serial_number="SAFE_SERIAL",
+        status="suspended",
+    ).model_dump()
+    assert set(payload) == allowed_fields
+    assert not {"password", "credential_ciphertext", "plan_snapshot", "used_seconds", "upload_bytes", "download_bytes"}.intersection(payload)
