@@ -168,6 +168,14 @@ class CardOperationOption(BaseModel):
     can_cancel: bool
 
 
+class CardStatusUpdateResponse(BaseModel):
+    """Minimal result for status mutations; does not expose card usage or plan snapshots."""
+    id: UUID
+    username: str
+    serial_number: str
+    status: str
+
+
 class CardDeleteOption(BaseModel):
     id: UUID
     username: str
