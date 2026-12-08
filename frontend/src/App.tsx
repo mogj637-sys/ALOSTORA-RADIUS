@@ -2455,7 +2455,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     if (action === "cancel" && !window.confirm("هل تريد إلغاء هذا الكرت نهائياً؟")) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      await apiRequest<Card>(token, `/api/v1/cards/${card.id}/status`, {
+      await apiRequest<{ id: string; username: string; serial_number: string; status: string }>(token, `/api/v1/cards/${card.id}/status`, {
         method: "PATCH",
         body: JSON.stringify({ action, ...(user.card_visibility === "search_any" ? { confirmation_identifier: card.username } : {}) }),
       });
