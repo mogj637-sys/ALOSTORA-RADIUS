@@ -28,6 +28,7 @@ from app.schemas.cards import (
     CardPrintSelectionItem,
     CardDeleteOption,
     CardOperationOption,
+    CardStatusUpdateResponse,
 )
 from app.services.card_generator import generate_password, generate_username
 from app.services.credentials import CredentialEncryptionNotConfigured, encrypt_credential
@@ -852,7 +853,7 @@ def list_card_session_history(
     }
 
 
-@router.patch("/{card_id}/status", response_model=CardListItem, dependencies=[Depends(require_permission("cards.update"))])
+@router.patch("/{card_id}/status", response_model=CardStatusUpdateResponse, dependencies=[Depends(require_permission("cards.update"))])
 def update_card_status(
     card_id: str,
     payload: CardStatusUpdate,
