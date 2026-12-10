@@ -159,6 +159,20 @@ def _ensure_card_operation_scope(
             raise HTTPException(status_code=403, detail="الكرت خارج نطاق نقاط البيع المسموح بها")
 
 
+def _card_cancel_block_reason(card: Card, db: Session) -> str | None:
+    if card.status not in {"generated", "printed_free"}:
+        return "لا يمكن إلغاء كرت في حالته الحالية"
+    if card.first_used_at is not None:
+        return "لا يمكن إلغاء كرت بدأ استخدامه"
+    if card.assigned_pos_id is not None:
+        return "لا يمكن إلغاء كرت مخصص لنقطة بيع"
+    if card.batch_id is not None:
+        batch = db.query(CardBatch).filter(CardBatch.id == card.batch_id).first()
+        if batch is None or batch.point_of_sale_id is not None:
+            return "لا يمكن إلغاء كرت من دفعة مخصصة لنقطة بيع أو تعذر التحقق من دفعتِه"
+    return None
+
+
 def _card_delete_block_reason(card: Card, db: Session, *, lock_batch: bool = False) -> str | None:
     if card.status not in {"generated", "printed_free"}:
         return "لا يمكن حذف كرت في حالته الحالية"
@@ -274,7 +288,7 @@ def get_card_operation_options(
         "first_used_at": card.first_used_at,
         "can_suspend": card.status in {"generated", "allocated", "active", "printed_free"},
         "can_reactivate": card.status == "suspended",
-        "can_cancel": card.status in {"generated", "printed_free"} and card.first_used_at is None and card.assigned_pos_id is None,
+        "can_cancel": _card_cancel_block_reason(card, db) is None,
     }
 
 
@@ -895,8 +909,9 @@ def update_card_status(
         event_type = "reactivated"
         details = {"restored_status": restored_status}
     else:  # cancel
-        if previous_status not in {"generated", "printed_free"} or card.first_used_at is not None or card.assigned_pos_id is not None:
-            raise HTTPException(status_code=409, detail="لا يمكن إلغاء كرت بدأ استخدامه أو تم تخصيصه لنقطة بيع")
+        blocked_reason = _card_cancel_block_reason(card, db)
+        if blocked_reason:
+            raise HTTPException(status_code=409, detail=blocked_reason)
         card.status = "cancelled"
         event_type = "cancelled"
         details = {"previous_status": previous_status}
