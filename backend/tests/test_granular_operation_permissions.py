@@ -1287,3 +1287,39 @@ def test_card_status_update_response_excludes_sensitive_fields():
     ).model_dump()
     assert set(payload) == allowed_fields
     assert not {"password", "credential_ciphertext", "plan_snapshot", "used_seconds", "upload_bytes", "download_bytes"}.intersection(payload)
+
+
+def test_card_cancel_is_blocked_for_point_of_sale_batches():
+    from types import SimpleNamespace
+    from app.api.cards import _card_cancel_block_reason
+
+    class BatchQuery:
+        def __init__(self, batch):
+            self.batch = batch
+
+        def filter(self, *_args):
+            return self
+
+        def first(self):
+            return self.batch
+
+    class FakeDB:
+        def __init__(self, batch):
+            self.batch = batch
+
+        def query(self, model):
+            assert model is CardBatch
+            return BatchQuery(self.batch)
+
+    base = {
+        "status": "generated",
+        "first_used_at": None,
+        "assigned_pos_id": None,
+        "batch_id": uuid4(),
+    }
+    unassigned_batch = SimpleNamespace(point_of_sale_id=None)
+    pos_batch = SimpleNamespace(point_of_sale_id=uuid4())
+
+    assert _card_cancel_block_reason(SimpleNamespace(**base), FakeDB(unassigned_batch)) is None
+    assert _card_cancel_block_reason(SimpleNamespace(**base), FakeDB(pos_batch)) is not None
+    assert _card_cancel_block_reason(SimpleNamespace(**base), FakeDB(None)) is not None
