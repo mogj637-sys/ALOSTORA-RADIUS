@@ -81,6 +81,8 @@ type Card = {
   speed_limit: string | null;
 };
 
+type CardOperationOption = { id: string; username: string; serial_number: string; card_type: string; status: string; assigned_pos_id: number | null; first_used_at: string | null; can_suspend: boolean; can_reactivate: boolean; can_cancel: boolean };
+
 type CardDeleteOption = {
   id: string;
   username: string;
@@ -580,10 +582,10 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     // Credential disclosure is never implied by a broad manage permission.
     return false;
   };
-  const [page, setPage] = useState<"overview" | "plans" | "card-create" | "card-delete" | "cards" | "pos" | "printing-history" | "printing-reprint" | "printing-create" | "pos-management" | "finance-entry" | "batches" | "routers" | "reports" | "templates" | "admins" | "audit" | "settings">("overview");
+  const [page, setPage] = useState<"overview" | "plans" | "card-create" | "card-delete" | "card-update" | "cards" | "pos" | "printing-history" | "printing-reprint" | "printing-create" | "pos-management" | "finance-entry" | "batches" | "routers" | "reports" | "templates" | "admins" | "audit" | "settings">("overview");
   const [openNavGroup, setOpenNavGroup] = useState<"system" | "cards" | "printing" | null>(null);
   useEffect(() => {
-    if (["card-create", "card-delete", "cards", "batches", "templates"].includes(page)) setOpenNavGroup("cards");
+    if (["card-create", "card-delete", "card-update", "cards", "batches", "templates"].includes(page)) setOpenNavGroup("cards");
     else if (["plans", "routers", "reports", "finance-entry"].includes(page)) setOpenNavGroup("system");
     else if (page === "pos" || page === "printing-history" || page === "printing-reprint" || page === "printing-create") setOpenNavGroup("printing");
   }, [page]);
@@ -690,6 +692,8 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   const [cardCreationPoints, setCardCreationPoints] = useState<OperationPointOption[]>([]);
   const [cardDeleteIdentifier, setCardDeleteIdentifier] = useState("");
   const [cardDeleteCandidate, setCardDeleteCandidate] = useState<CardDeleteOption | null>(null);
+  const [cardOperationIdentifier, setCardOperationIdentifier] = useState("");
+  const [cardOperationCandidate, setCardOperationCandidate] = useState<CardOperationOption | null>(null);
   const [financePointOptions, setFinancePointOptions] = useState<OperationPointOption[]>([]);
   const [financeOperationPointOptions, setFinanceOperationPointOptions] = useState<OperationPointOption[]>([]);
   const [financeOperationPointId, setFinanceOperationPointId] = useState("");
@@ -2469,6 +2473,63 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   }
 
 
+
+  async function lookupCardForUpdate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!can("cards.update")) { setError("ليست لديك صلاحية تعديل الكروت."); return; }
+    const identifier = cardOperationIdentifier.trim();
+    if (!identifier) return;
+    setBusy(true); setError(""); setNotice(""); setCardOperationCandidate(null);
+    try {
+      const params = new URLSearchParams({ identifier });
+      const candidate = await apiRequest<CardOperationOption>(token, `/api/v1/cards/operation-options?${params.toString()}`);
+      setCardOperationCandidate(candidate);
+      setNotice("تم العثور على الكرت. ستظهر فقط العمليات المسموح بها حسب حالته.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر البحث عن الكرت");
+    } finally { setBusy(false); }
+  }
+
+  async function applyCardOperation(action: "suspend" | "reactivate" | "cancel") {
+    const card = cardOperationCandidate;
+    if (!card || !can("cards.update")) return;
+    if (action === "cancel" && !card.can_cancel) return;
+    if (action === "suspend" && !card.can_suspend) return;
+    if (action === "reactivate" && !card.can_reactivate) return;
+    const labels = { suspend: "إيقاف", reactivate: "إعادة تفعيل", cancel: "إلغاء" };
+    if (!window.confirm(`تأكيد ${labels[action]} الكرت ${card.username}؟`)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await apiRequest<{ id: string; username: string; serial_number: string; status: string }>(token, `/api/v1/cards/${card.id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ action, confirmation_identifier: cardOperationIdentifier.trim() }),
+      });
+      setCardOperationCandidate({ ...card, status: result.status, can_suspend: ["generated", "allocated", "active", "printed_free"].includes(result.status), can_reactivate: result.status === "suspended", can_cancel: false });
+      setNotice(`تم تحديث حالة الكرت ${result.username} بنجاح.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر تحديث حالة الكرت");
+    } finally { setBusy(false); }
+  }
+
+  function renderCardUpdate() {
+    return <section className="panel">
+      <div className="section-heading"><div><h2>عمليات كرت محدد</h2><p>بحث مطابق تماماً باسم المستخدم أو الرقم التسلسلي، دون تحميل دليل الكروت أو تفاصيل الاستخدام.</p></div></div>
+      <form className="form-grid" onSubmit={lookupCardForUpdate}>
+        <label>اسم المستخدم أو الرقم التسلسلي الكامل<input value={cardOperationIdentifier} onChange={(event) => { setCardOperationIdentifier(event.target.value); setCardOperationCandidate(null); }} maxLength={120} required placeholder="أدخل المعرّف الكامل" /></label>
+        <div className="form-actions"><button type="submit" disabled={busy || !cardOperationIdentifier.trim()}>{busy ? "جارٍ البحث..." : "بحث عن الكرت"}</button></div>
+      </form>
+      {cardOperationCandidate && <section className="panel" style={{ marginTop: 16 }}>
+        <div className="section-heading compact-heading"><div><h3>{cardOperationCandidate.username}</h3><p>التسلسل: {cardOperationCandidate.serial_number} · النوع: {cardOperationCandidate.card_type} · الحالة: {cardOperationCandidate.status}</p></div></div>
+        {cardOperationCandidate.first_used_at && <p>أول استخدام: {new Date(cardOperationCandidate.first_used_at).toLocaleString("ar")}</p>}
+        <div className="form-actions">
+          {cardOperationCandidate.can_suspend && <button type="button" disabled={busy} onClick={() => applyCardOperation("suspend")}>إيقاف الكرت</button>}
+          {cardOperationCandidate.can_reactivate && <button type="button" disabled={busy} onClick={() => applyCardOperation("reactivate")}>إعادة التفعيل</button>}
+          {cardOperationCandidate.can_cancel && <button type="button" className="danger-action" disabled={busy} onClick={() => applyCardOperation("cancel")}>إلغاء الكرت</button>}
+          {!cardOperationCandidate.can_suspend && !cardOperationCandidate.can_reactivate && !cardOperationCandidate.can_cancel && <span className="count-tag">لا توجد عملية متاحة لهذه الحالة</span>}
+        </div>
+      </section>}
+    </section>;
+  }
 
   async function lookupCardForDeletion(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -4516,6 +4577,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
             {openNavGroup === "cards" && <div className="nav-group-items">
               {can("cards.create") && <button className={page === "card-create" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("card-create")}>إضافة الكروت</button>}
               {can("cards.view") && <button className={page === "cards" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("cards")}>إدارة الكروت</button>}
+              {can("cards.update") && <button className={page === "card-update" ? "nav-sub active" : "nav-sub"} onClick={() => { setCardOperationCandidate(null); setCardOperationIdentifier(""); setPage("card-update"); }}>تعديل حالة كرت</button>}
               {can("cards.delete") && <button className={page === "card-delete" ? "nav-sub active" : "nav-sub"} onClick={() => { setCardDeleteCandidate(null); setCardDeleteIdentifier(""); setPage("card-delete"); }}>حذف كرت</button>}
               {can("cards.view") && user.card_visibility !== "search_any" && <button className={page === "batches" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("batches")}>دفعات الكروت</button>}
               {(can("templates.view") || can("templates.create") || can("templates.update") || can("templates.delete")) && <button className={page === "templates" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("templates")}>{can("templates.view") ? "تصاميم الكروت" : "عمليات القوالب"}</button>}
@@ -4541,12 +4603,12 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
       </aside>
       <section className="workspace">
         <header className="topbar">
-          <div><span className="eyebrow">مركز إدارة الشبكة</span><h1>{page === "overview" ? "لوحة التحكم" : page === "plans" ? (can("plans.view") ? "إدارة الباقات" : can("plans.create") ? "إضافة باقة" : "عمليات الباقات") : page === "cards" ? "إدارة الكروت" : page === "card-create" ? "إضافة الكروت" : page === "card-delete" ? "حذف كرت" : page === "pos" ? "الطباعة والدفعات" : page === "printing-history" ? "سجل الطباعة" : page === "printing-reprint" ? "إعادة الطباعة" : page === "printing-create" ? "تنفيذ الطباعة" : page === "pos-management" ? "إدارة نقاط البيع" : page === "batches" ? "دفعات الكروت" : page === "finance-entry" ? "تسجيل حركة مالية" : page === "reports" ? "التقارير" : page === "templates" ? "استديو تصميم الكروت" : page === "admins" ? "حسابات الإدارة والصلاحيات" : page === "audit" ? "سجل عمليات النظام" : page === "settings" ? "الإعدادات والصيانة" : "إدارة أجهزة MikroTik"}</h1></div>
+          <div><span className="eyebrow">مركز إدارة الشبكة</span><h1>{page === "overview" ? "لوحة التحكم" : page === "plans" ? (can("plans.view") ? "إدارة الباقات" : can("plans.create") ? "إضافة باقة" : "عمليات الباقات") : page === "cards" ? "إدارة الكروت" : page === "card-create" ? "إضافة الكروت" : page === "card-delete" ? "حذف كرت" : page === "card-update" ? "تعديل حالة كرت" : page === "pos" ? "الطباعة والدفعات" : page === "printing-history" ? "سجل الطباعة" : page === "printing-reprint" ? "إعادة الطباعة" : page === "printing-create" ? "تنفيذ الطباعة" : page === "pos-management" ? "إدارة نقاط البيع" : page === "batches" ? "دفعات الكروت" : page === "finance-entry" ? "تسجيل حركة مالية" : page === "reports" ? "التقارير" : page === "templates" ? "استديو تصميم الكروت" : page === "admins" ? "حسابات الإدارة والصلاحيات" : page === "audit" ? "سجل عمليات النظام" : page === "settings" ? "الإعدادات والصيانة" : "إدارة أجهزة MikroTik"}</h1></div>
           <div className="topbar-actions"><div className="environment"><span className="status-dot" /> بيئة التطوير</div><div className="user-chip">{user.display_name}</div><button className="logout-button" onClick={onLogout}>تسجيل الخروج</button></div>
         </header>
         {error && <div className="notice error-notice" role="alert">{error}</div>}
         {notice && <div className="notice success-notice" role="status">{notice}</div>}
-        {page === "settings" && user.roles.includes("owner") ? renderSystemSettings() : page === "audit" && can("audit.view") ? renderAuditLogs() : page === "admins" && user.roles.includes("owner") ? renderAdmins() : page === "overview" ? renderOverview() : page === "plans" && (can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete")) ? renderPlans() : page === "cards" && (can("cards.view") || (cardManagementTab === "sessions" && can("sessions.view"))) ? renderCards() : page === "card-create" && can("cards.create") ? renderCardCreate() : page === "card-delete" && can("cards.delete") ? renderCardDelete() : page === "printing-create" && can("printing.create") ? renderPrintingCreate() : page === "printing-history" && can("printing.view") ? renderPrintingHistory() : page === "printing-reprint" && can("printing.reprint") ? renderPrintingReprint() : page === "pos" && (can("printing.view") || can("printing.create") || can("printing.reprint")) && can("cards.view") && can("pos.view") && can("templates.view") ? renderPos() : page === "pos-management" && (can("pos.view") || can("pos.create")) ? renderPosManagement() : page === "batches" && can("cards.view") ? renderBatches() : page === "finance-entry" && (can("finance.create") || can("finance.update") || can("finance.delete")) ? renderFinanceEntry() : page === "reports" && (can("reports.view") || can("finance.view")) ? renderReports() : page === "templates" && (can("templates.view") || can("templates.create") || can("templates.update") || can("templates.delete")) ? renderTemplates() : page === "routers" && (can("routers.view") || can("routers.create") || can("routers.update") || can("routers.delete")) ? renderRouters() : renderOverview()}
+        {page === "settings" && user.roles.includes("owner") ? renderSystemSettings() : page === "audit" && can("audit.view") ? renderAuditLogs() : page === "admins" && user.roles.includes("owner") ? renderAdmins() : page === "overview" ? renderOverview() : page === "plans" && (can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete")) ? renderPlans() : page === "cards" && (can("cards.view") || (cardManagementTab === "sessions" && can("sessions.view"))) ? renderCards() : page === "card-create" && can("cards.create") ? renderCardCreate() : page === "card-delete" && can("cards.delete") ? renderCardDelete() : page === "card-update" && can("cards.update") ? renderCardUpdate() : page === "printing-create" && can("printing.create") ? renderPrintingCreate() : page === "printing-history" && can("printing.view") ? renderPrintingHistory() : page === "printing-reprint" && can("printing.reprint") ? renderPrintingReprint() : page === "pos" && (can("printing.view") || can("printing.create") || can("printing.reprint")) && can("cards.view") && can("pos.view") && can("templates.view") ? renderPos() : page === "pos-management" && (can("pos.view") || can("pos.create")) ? renderPosManagement() : page === "batches" && can("cards.view") ? renderBatches() : page === "finance-entry" && (can("finance.create") || can("finance.update") || can("finance.delete")) ? renderFinanceEntry() : page === "reports" && (can("reports.view") || can("finance.view")) ? renderReports() : page === "templates" && (can("templates.view") || can("templates.create") || can("templates.update") || can("templates.delete")) ? renderTemplates() : page === "routers" && (can("routers.view") || can("routers.create") || can("routers.update") || can("routers.delete")) ? renderRouters() : renderOverview()}
         <footer>© شبكة الأسطورة نت · ALOSTORA-RADIUS</footer>
       </section>
     </main>
