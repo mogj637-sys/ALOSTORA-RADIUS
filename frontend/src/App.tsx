@@ -2504,8 +2504,11 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         method: "PATCH",
         body: JSON.stringify({ action, confirmation_identifier: cardOperationIdentifier.trim() }),
       });
-      setCardOperationCandidate({ ...card, status: result.status, can_suspend: ["generated", "allocated", "active", "printed_free"].includes(result.status), can_reactivate: result.status === "suspended", can_cancel: false });
-      setNotice(`تم تحديث حالة الكرت ${result.username} بنجاح.`);
+      // Refresh capabilities from the server: cancellation also depends on batch and POS ownership.
+      const params = new URLSearchParams({ identifier: cardOperationIdentifier.trim() });
+      const refreshed = await apiRequest<CardOperationOption>(token, `/api/v1/cards/operation-options?${params.toString()}`);
+      setCardOperationCandidate(refreshed);
+      setNotice(`تم تحديث حالة الكرت ${result.username} بنجاح وتحديث العمليات المتاحة.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر تحديث حالة الكرت");
     } finally { setBusy(false); }
