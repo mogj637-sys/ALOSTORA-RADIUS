@@ -748,6 +748,10 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   const [resolvedPrintCards, setResolvedPrintCards] = useState<CardPrintSelectionResolveResponse["items"]>([]);
   const [posDraft, setPosDraft] = useState({ code: "", name: "", contactName: "", phone: "", debtLimit: "", allowCardCreation: true, allowPrinting: true });
   const [editingPosId, setEditingPosId] = useState<number | null>(null);
+  const [posOperation, setPosOperation] = useState<"update" | "delete">(can("pos.update") ? "update" : "delete");
+  const [posOperationOptions, setPosOperationOptions] = useState<OperationPointOption[]>([]);
+  const [selectedPosOperationId, setSelectedPosOperationId] = useState("");
+  const [loadingPosOperationOptions, setLoadingPosOperationOptions] = useState(false);
   const [selectedPrintCardIds, setSelectedPrintCardIds] = useState<string[]>([]);
   const [printPreviewCards, setPrintPreviewCards] = useState<PrintJobResult["items"]>([]);
   const [printTemplate, setPrintTemplate] = useState("classic-green");
@@ -1919,6 +1923,46 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     setReprintOptions(result);
   }
 
+  async function loadPosOperationOptions(operation = posOperation) {
+    if (!can("pos." + operation)) return;
+    setLoadingPosOperationOptions(true);
+    try {
+      const result = await apiRequest<OperationPointOption[]>(token, "/api/v1/points-of-sale/operation-options?operation=pos." + operation);
+      setPosOperationOptions(result);
+      setSelectedPosOperationId((current) => current && result.some((point) => String(point.id) === current) ? current : (result[0]?.id.toString() ?? ""));
+    } finally {
+      setLoadingPosOperationOptions(false);
+    }
+  }
+
+  async function beginPosOperationEdit() {
+    if (!can("pos.update") || !selectedPosOperationId) return;
+    setBusy(true); setError("");
+    try {
+      const point = await apiRequest<{ id: number; code: string; name: string; contact_name: string | null; phone: string | null; is_active: boolean }>(token, `/api/v1/points-of-sale/${selectedPosOperationId}/edit`);
+      setEditingPosId(point.id);
+      setPosDraft({ code: point.code, name: point.name, contactName: point.contact_name || "", phone: point.phone || "", debtLimit: "", allowCardCreation: false, allowPrinting: false });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر تحميل بيانات نقطة البيع");
+    } finally { setBusy(false); }
+  }
+
+  async function deletePosOperationOption() {
+    const point = posOperationOptions.find((item) => String(item.id) === selectedPosOperationId);
+    if (!point || !can("pos.delete")) return;
+    if (point.is_active) { setError("أوقف نقطة البيع أولاً قبل حذفها."); return; }
+    if (!window.confirm(`حذف نقطة البيع ${point.name}؟ لا يمكن حذف نقطة مرتبطة بسجلات تشغيلية أو مالية.`)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await apiRequest<void>(token, `/api/v1/points-of-sale/${point.id}`, { method: "DELETE" });
+      if (editingPosId === point.id) setEditingPosId(null);
+      await loadPosOperationOptions("delete");
+      setNotice("تم حذف نقطة البيع بعد تحقق الخادم من عدم وجود ارتباطات.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر حذف نقطة البيع");
+    } finally { setBusy(false); }
+  }
+
   async function loadPointsOfSale() {
     const result = await apiRequest<PointOfSale[]>(token, "/api/v1/points-of-sale?include_inactive=true");
     setPoints(result);
@@ -1961,9 +2005,10 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         if (can("printing.view")) refreshes.push(loadPrintHistory(String(point.id)));
         if (can("finance.view")) refreshes.push(loadPosAccount(String(point.id)));
         await Promise.all(refreshes);
-      } else {
-        // A create-only account must not be forced through the POS listing API.
-        setSelectedPosId("");
+      } else if (editingPosId !== null && can("pos.update")) {
+        await loadPosOperationOptions("update");
+      } else if (can("pos.delete")) {
+        await loadPosOperationOptions("delete");
       }
       setNotice(editingPosId ? "تم تحديث نقطة البيع." : "تم إنشاء نقطة البيع بنجاح.");
     } catch (err) {
@@ -2284,6 +2329,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     if ((page === "plans" || page === "templates" || page === "pos") && can("plans.view")) requests.push(loadPlans());
     if (page === "cards" && can("cards.view")) requests.push(loadCards());
     if ((page === "pos" || page === "pos-management") && can("pos.view")) requests.push(loadPointsOfSale());
+    else if (page === "pos-management" && (can("pos.update") || can("pos.delete"))) requests.push(loadPosOperationOptions(can("pos.update") ? "update" : "delete"));
     if (page === "routers" && can("routers.view")) requests.push(loadRouters());
     if (requests.length) {
       setError("");
@@ -3558,6 +3604,20 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
             </div>
           </form>}
 
+          {!can("pos.view") && (can("pos.update") || can("pos.delete")) && <section className="panel pos-directory-panel">
+            <div className="pos-directory-heading"><div><span className="eyebrow">عمليات محددة النطاق</span><h3>تعديل أو حذف نقطة بيع</h3><p>يعرض هذا الاختيار النقاط المسموح لك بتنفيذ العملية عليها فقط، ولا يحمّل دليل نقاط البيع العام.</p></div></div>
+            <div className="form-grid pos-editor-grid">
+              <label>نوع العملية<select value={posOperation} onChange={(event) => { const next = event.target.value as "update" | "delete"; setPosOperation(next); setSelectedPosOperationId(""); setEditingPosId(null); loadPosOperationOptions(next).catch((err) => setError(err instanceof Error ? err.message : "تعذر تحميل نقاط البيع")); }}><option value="update" disabled={!can("pos.update")}>تعديل</option><option value="delete" disabled={!can("pos.delete")}>حذف</option></select></label>
+              <label>نقطة البيع المسموح بها<select value={selectedPosOperationId} onChange={(event) => setSelectedPosOperationId(event.target.value)} disabled={loadingPosOperationOptions}><option value="">اختر نقطة بيع</option>{posOperationOptions.map((point) => <option key={point.id} value={String(point.id)}>{point.code} — {point.name}{point.is_active ? " (مفعّلة)" : " (متوقفة)"}</option>)}</select></label>
+            </div>
+            <div className="pos-editor-actions">
+              {posOperation === "update" && can("pos.update") && <button type="button" disabled={busy || !selectedPosOperationId} onClick={beginPosOperationEdit}>تحميل بيانات التعديل</button>}
+              {posOperation === "delete" && can("pos.delete") && <button type="button" className="danger-action" disabled={busy || !selectedPosOperationId || Boolean(posOperationOptions.find((point) => String(point.id) === selectedPosOperationId)?.is_active)} onClick={deletePosOperationOption}>حذف نقطة البيع المحددة</button>}
+              <button type="button" className="secondary-button" disabled={loadingPosOperationOptions || busy} onClick={() => loadPosOperationOptions()}>تحديث الخيارات</button>
+            </div>
+            {posOperationOptions.length === 0 && !loadingPosOperationOptions && <div className="empty-state">لا توجد نقاط بيع متاحة لهذه العملية ضمن نطاق حسابك.</div>}
+          </section>}
+
           {can("pos.view") && <section className="panel pos-directory-panel">
             <div className="pos-directory-heading">
               <div><span className="eyebrow">دليل الموزعين</span><h3>النقاط المسجلة</h3><p>يمكنك تعديل بيانات النقطة أو إيقافها وإعادة تفعيلها.</p></div>
@@ -4586,7 +4646,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
               {(can("templates.view") || can("templates.create") || can("templates.update") || can("templates.delete")) && <button className={page === "templates" ? "nav-sub active" : "nav-sub"} onClick={() => setPage("templates")}>{can("templates.view") ? "تصاميم الكروت" : "عمليات القوالب"}</button>}
             </div>}
           </div>}
-          {(can("pos.view") || can("pos.create")) && <button className={page === "pos-management" ? "nav-item active" : "nav-item"} onClick={() => setPage("pos-management")}>نقاط البيع</button>}
+          {(can("pos.view") || can("pos.create") || can("pos.update") || can("pos.delete")) && <button className={page === "pos-management" ? "nav-item active" : "nav-item"} onClick={() => setPage("pos-management")}>نقاط البيع</button>}
           {(can("printing.view") || can("printing.create") || can("printing.reprint")) && can("cards.view") && can("pos.view") && can("templates.view") && <div className="nav-group">
             <button type="button" className={openNavGroup === "printing" ? "nav-group-toggle expanded" : "nav-group-toggle"} aria-expanded={openNavGroup === "printing"} onClick={() => setOpenNavGroup((current) => current === "printing" ? null : "printing")}>
               <span>الطباعة</span><span className="nav-chevron" aria-hidden="true">⌄</span>
@@ -4611,7 +4671,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
         </header>
         {error && <div className="notice error-notice" role="alert">{error}</div>}
         {notice && <div className="notice success-notice" role="status">{notice}</div>}
-        {page === "settings" && user.roles.includes("owner") ? renderSystemSettings() : page === "audit" && can("audit.view") ? renderAuditLogs() : page === "admins" && user.roles.includes("owner") ? renderAdmins() : page === "overview" ? renderOverview() : page === "plans" && (can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete")) ? renderPlans() : page === "cards" && (can("cards.view") || (cardManagementTab === "sessions" && can("sessions.view"))) ? renderCards() : page === "card-create" && can("cards.create") ? renderCardCreate() : page === "card-delete" && can("cards.delete") ? renderCardDelete() : page === "card-update" && can("cards.update") ? renderCardUpdate() : page === "printing-create" && can("printing.create") ? renderPrintingCreate() : page === "printing-history" && can("printing.view") ? renderPrintingHistory() : page === "printing-reprint" && can("printing.reprint") ? renderPrintingReprint() : page === "pos" && (can("printing.view") || can("printing.create") || can("printing.reprint")) && can("cards.view") && can("pos.view") && can("templates.view") ? renderPos() : page === "pos-management" && (can("pos.view") || can("pos.create")) ? renderPosManagement() : page === "batches" && can("cards.view") ? renderBatches() : page === "finance-entry" && (can("finance.create") || can("finance.update") || can("finance.delete")) ? renderFinanceEntry() : page === "reports" && (can("reports.view") || can("finance.view")) ? renderReports() : page === "templates" && (can("templates.view") || can("templates.create") || can("templates.update") || can("templates.delete")) ? renderTemplates() : page === "routers" && (can("routers.view") || can("routers.create") || can("routers.update") || can("routers.delete")) ? renderRouters() : renderOverview()}
+        {page === "settings" && user.roles.includes("owner") ? renderSystemSettings() : page === "audit" && can("audit.view") ? renderAuditLogs() : page === "admins" && user.roles.includes("owner") ? renderAdmins() : page === "overview" ? renderOverview() : page === "plans" && (can("plans.view") || can("plans.create") || can("plans.update") || can("plans.delete")) ? renderPlans() : page === "cards" && (can("cards.view") || (cardManagementTab === "sessions" && can("sessions.view"))) ? renderCards() : page === "card-create" && can("cards.create") ? renderCardCreate() : page === "card-delete" && can("cards.delete") ? renderCardDelete() : page === "card-update" && can("cards.update") ? renderCardUpdate() : page === "printing-create" && can("printing.create") ? renderPrintingCreate() : page === "printing-history" && can("printing.view") ? renderPrintingHistory() : page === "printing-reprint" && can("printing.reprint") ? renderPrintingReprint() : page === "pos" && (can("printing.view") || can("printing.create") || can("printing.reprint")) && can("cards.view") && can("pos.view") && can("templates.view") ? renderPos() : page === "pos-management" && (can("pos.view") || can("pos.create") || can("pos.update") || can("pos.delete")) ? renderPosManagement() : page === "batches" && can("cards.view") ? renderBatches() : page === "finance-entry" && (can("finance.create") || can("finance.update") || can("finance.delete")) ? renderFinanceEntry() : page === "reports" && (can("reports.view") || can("finance.view")) ? renderReports() : page === "templates" && (can("templates.view") || can("templates.create") || can("templates.update") || can("templates.delete")) ? renderTemplates() : page === "routers" && (can("routers.view") || can("routers.create") || can("routers.update") || can("routers.delete")) ? renderRouters() : renderOverview()}
         <footer>© شبكة الأسطورة نت · ALOSTORA-RADIUS</footer>
       </section>
     </main>
