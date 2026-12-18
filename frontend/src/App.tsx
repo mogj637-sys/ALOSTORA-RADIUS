@@ -748,6 +748,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
   const [resolvedPrintCards, setResolvedPrintCards] = useState<CardPrintSelectionResolveResponse["items"]>([]);
   const [posDraft, setPosDraft] = useState({ code: "", name: "", contactName: "", phone: "", debtLimit: "", allowCardCreation: true, allowPrinting: true });
   const [editingPosId, setEditingPosId] = useState<number | null>(null);
+  const [isScopedPosEdit, setIsScopedPosEdit] = useState(false);
   const [posOperation, setPosOperation] = useState<"update" | "delete">(can("pos.update") ? "update" : "delete");
   const [posOperationOptions, setPosOperationOptions] = useState<OperationPointOption[]>([]);
   const [selectedPosOperationId, setSelectedPosOperationId] = useState("");
@@ -1941,6 +1942,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     try {
       const point = await apiRequest<{ id: number; code: string; name: string; contact_name: string | null; phone: string | null; is_active: boolean }>(token, `/api/v1/points-of-sale/${selectedPosOperationId}/edit`);
       setEditingPosId(point.id);
+      setIsScopedPosEdit(true);
       setPosDraft({ code: point.code, name: point.name, contactName: point.contact_name || "", phone: point.phone || "", debtLimit: "", allowCardCreation: false, allowPrinting: false });
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر تحميل بيانات نقطة البيع");
@@ -1982,7 +1984,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
     if (editingPosId !== null ? !can("pos.update") : !can("pos.create")) { setError("ليست لديك صلاحية هذه العملية على نقاط البيع."); return; }
     setBusy(true); setError(""); setNotice("");
     try {
-      const pointSettings = user.roles.includes("owner") ? {
+      const pointSettings = user.roles.includes("owner") && !isScopedPosEdit ? {
         debt_limit: posDraft.debtLimit.trim() ? Number(posDraft.debtLimit) : null,
         allow_card_creation: posDraft.allowCardCreation,
         allow_printing: posDraft.allowPrinting,
@@ -1998,6 +2000,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
           });
       setPosDraft({ code: "", name: "", contactName: "", phone: "", debtLimit: "", allowCardCreation: true, allowPrinting: true });
       setEditingPosId(null);
+      setIsScopedPosEdit(false);
       if (can("pos.view")) {
         await loadPointsOfSale();
         setSelectedPosId(String(point.id));
@@ -3600,14 +3603,14 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
             </div>
             <div className="pos-editor-actions">
               <button type="submit" disabled={busy}>{busy ? "جارٍ الحفظ..." : editingPosId !== null ? "حفظ التعديلات" : "إضافة نقطة البيع"}</button>
-              {editingPosId !== null && <button type="button" className="secondary-button" onClick={() => { setEditingPosId(null); setPosDraft({ code: "", name: "", contactName: "", phone: "", debtLimit: "", allowCardCreation: true, allowPrinting: true }); }}>إلغاء التعديل</button>}
+              {editingPosId !== null && <button type="button" className="secondary-button" onClick={() => { setEditingPosId(null); setIsScopedPosEdit(false); setPosDraft({ code: "", name: "", contactName: "", phone: "", debtLimit: "", allowCardCreation: true, allowPrinting: true }); }}>إلغاء التعديل</button>}
             </div>
           </form>}
 
           {!can("pos.view") && (can("pos.update") || can("pos.delete")) && <section className="panel pos-directory-panel">
             <div className="pos-directory-heading"><div><span className="eyebrow">عمليات محددة النطاق</span><h3>تعديل أو حذف نقطة بيع</h3><p>يعرض هذا الاختيار النقاط المسموح لك بتنفيذ العملية عليها فقط، ولا يحمّل دليل نقاط البيع العام.</p></div></div>
             <div className="form-grid pos-editor-grid">
-              <label>نوع العملية<select value={posOperation} onChange={(event) => { const next = event.target.value as "update" | "delete"; setPosOperation(next); setSelectedPosOperationId(""); setEditingPosId(null); loadPosOperationOptions(next).catch((err) => setError(err instanceof Error ? err.message : "تعذر تحميل نقاط البيع")); }}><option value="update" disabled={!can("pos.update")}>تعديل</option><option value="delete" disabled={!can("pos.delete")}>حذف</option></select></label>
+              <label>نوع العملية<select value={posOperation} onChange={(event) => { const next = event.target.value as "update" | "delete"; setPosOperation(next); setSelectedPosOperationId(""); setEditingPosId(null); setIsScopedPosEdit(false); loadPosOperationOptions(next).catch((err) => setError(err instanceof Error ? err.message : "تعذر تحميل نقاط البيع")); }}><option value="update" disabled={!can("pos.update")}>تعديل</option><option value="delete" disabled={!can("pos.delete")}>حذف</option></select></label>
               <label>نقطة البيع المسموح بها<select value={selectedPosOperationId} onChange={(event) => setSelectedPosOperationId(event.target.value)} disabled={loadingPosOperationOptions}><option value="">اختر نقطة بيع</option>{posOperationOptions.map((point) => <option key={point.id} value={String(point.id)}>{point.code} — {point.name}{point.is_active ? " (مفعّلة)" : " (متوقفة)"}</option>)}</select></label>
             </div>
             <div className="pos-editor-actions">
@@ -3642,7 +3645,7 @@ function Dashboard({ user, token, onLogout }: { user: CurrentUser; token: string
                     <td><span className={point.is_active ? "pos-status active" : "pos-status inactive"}>{point.is_active ? "مفعّلة" : "متوقفة"}</span></td>
                     <td className="actions-cell">
                       {can("pos.update") && <>
-                        <button type="button" className="table-action" disabled={busy} onClick={() => { setEditingPosId(point.id); setPosDraft({ code: point.code, name: point.name, contactName: point.contact_name || "", phone: point.phone || "", debtLimit: point.debt_limit === null ? "" : String(point.debt_limit), allowCardCreation: point.allow_card_creation, allowPrinting: point.allow_printing }); }}>تعديل</button>
+                        <button type="button" className="table-action" disabled={busy} onClick={() => { setEditingPosId(point.id); setIsScopedPosEdit(false); setPosDraft({ code: point.code, name: point.name, contactName: point.contact_name || "", phone: point.phone || "", debtLimit: point.debt_limit === null ? "" : String(point.debt_limit), allowCardCreation: point.allow_card_creation, allowPrinting: point.allow_printing }); }}>تعديل</button>
                         {user.roles.includes("owner") && <>
                           <button type="button" className="table-action" disabled={busy} onClick={() => togglePointOperation(point, "allow_card_creation")}>{point.allow_card_creation ? "إيقاف الإنشاء" : "السماح بالإنشاء"}</button>
                           <button type="button" className="table-action" disabled={busy} onClick={() => togglePointOperation(point, "allow_printing")}>{point.allow_printing ? "إيقاف الطباعة" : "السماح بالطباعة"}</button>
